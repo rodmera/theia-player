@@ -500,7 +500,7 @@ class TheIAPlayerApp(KitApp):
         now.repeat = self.queue.repeat
         self._render_queue()
 
-        self.set_interval(1 / 4, self._heartbeat)
+        self.set_interval(1 / 8, self._heartbeat)
         self.set_interval(180, self._maybe_auto_refresh)
 
         if not playermod.MPV_AVAILABLE:
@@ -594,20 +594,27 @@ class TheIAPlayerApp(KitApp):
     # ── the heartbeat (all constant animation) ────────────────────────
     def _heartbeat(self) -> None:
         try:
+            tick_n = getattr(self, "_hb_tick", 0) + 1
+            self._hb_tick = tick_n
             now = getattr(self, "_cached_now", None)
             if now is None:
                 now = self.query_one("#now", NowPlaying)
                 self._cached_now = now
             is_playing = bool(self.player is not None and self.player.active and not self.player.paused)
             if self.player is not None:
-                now.set_playing(is_playing)
-                now.set_class(self.player.active, "playing")
+                if getattr(self, "_last_hb_playing", None) != is_playing:
+                    self._last_hb_playing = is_playing
+                    now.set_playing(is_playing)
+                active_flag = bool(self.player.active)
+                if getattr(self, "_last_hb_active", None) != active_flag:
+                    self._last_hb_active = active_flag
+                    now.set_class(active_flag, "playing")
                 if is_playing:
                     from theiaplayer.screens import LyricsModal
                     if isinstance(self.screen, LyricsModal):
                         self.screen.update_time(self.player.position)
 
-            if is_playing:
+            if is_playing and tick_n % 4 == 0:
                 logo = getattr(self, "_cached_logo", None)
                 if logo is None:
                     logo = self.query_one("#logo", Logo)
