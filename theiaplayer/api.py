@@ -403,10 +403,16 @@ class SubsonicClient:
         path = self._art_dir / f"{cover_id.replace('/', '_')}-{size}"
         return path if path.exists() and path.stat().st_size > 0 else None
 
-    async def cover_art(self, cover_id: str, size: int = 1200) -> Path:
+    async def cover_art(self, cover_id: str, size: int = 512) -> Path:
         path = self._art_dir / f"{cover_id.replace('/', '_')}-{size}"
         if path.exists() and path.stat().st_size > 0:
-            cmyk_to_rgb_safe(path)
+            checked = getattr(self, "_verified_art", None)
+            if checked is None:
+                checked = set()
+                self._verified_art = checked
+            if path not in checked:
+                cmyk_to_rgb_safe(path)
+                checked.add(path)
             return path
         resp = await self._http.get(
             f"{self.server}/rest/getCoverArt",

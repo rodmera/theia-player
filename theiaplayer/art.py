@@ -112,6 +112,15 @@ class CoverArt(Vertical):
         self._current = key
         if self._cls is None:
             return  # art disabled/unavailable; keep the placeholder
+        # Reutilizar el widget de imagen existente evita crear/retener objetos PIL huérfanos.
+        existing = next((c for c in self.children if isinstance(c, self._cls)), None)
+        if existing is not None and hasattr(existing, "image"):
+            try:
+                existing.image = str(path)
+                pop_in(existing, duration=0.25)
+                return
+            except Exception:
+                pass
         try:
             image = self._cls(str(path), classes="cover-image")
         except Exception:
@@ -124,6 +133,13 @@ class CoverArt(Vertical):
         if not self._current_path or self._cls is None:
             return
         if force:
+            existing = next((c for c in self.children if isinstance(c, self._cls)), None)
+            if existing is not None and hasattr(existing, "image"):
+                try:
+                    existing.image = str(self._current_path)
+                    return
+                except Exception:
+                    pass
             try:
                 image = self._cls(str(self._current_path), classes="cover-image")
                 self._swap(image)
@@ -136,8 +152,27 @@ class CoverArt(Vertical):
                 except Exception:
                     pass
 
+    @staticmethod
+    def _cleanup_child(child) -> None:
+        rend = getattr(child, "_renderable", None)
+        if rend is not None:
+            cleanup = getattr(rend, "cleanup", None)
+            if callable(cleanup):
+                try:
+                    cleanup()
+                except Exception:
+                    pass
+            img = getattr(rend, "_image", None)
+            if img is not None and hasattr(img, "close"):
+                try:
+                    img.close()
+                except Exception:
+                    pass
+
     def _swap(self, widget) -> None:
         async def do() -> None:
+            for child in list(self.children):
+                self._cleanup_child(child)
             await self.remove_children()
             await self.mount(widget)
             pop_in(widget, duration=0.25)

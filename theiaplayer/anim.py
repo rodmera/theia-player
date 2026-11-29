@@ -7,6 +7,7 @@ shimmers collapse to flat styled text instead of crashing or banding.
 
 from __future__ import annotations
 
+from functools import lru_cache
 import math
 
 from rich.color import Color
@@ -16,6 +17,7 @@ from ricekit import palette
 
 # ── color math ─────────────────────────────────────────────────────────
 
+@lru_cache(maxsize=256)
 def _rgb(color: str) -> tuple[int, int, int] | None:
     try:
         triplet = Color.parse(color).get_truecolor()
@@ -23,20 +25,27 @@ def _rgb(color: str) -> tuple[int, int, int] | None:
         return None
     return (triplet.red, triplet.green, triplet.blue)
 
-def blend(c1: str, c2: str, t: float) -> str:
-    """Mix two colors. Under the ANSI palette there's nothing honest to
-    blend (the terminal owns the real values), so return c1 untouched."""
-    if palette.is_ansi:
-        return c1
+
+@lru_cache(maxsize=1024)
+def _blend_rgb(c1: str, c2: str, q_t: int) -> str:
     a, b = _rgb(c1), _rgb(c2)
     if a is None or b is None:
         return c1
-    t = max(0.0, min(1.0, t))
+    t = q_t / 256.0
     return "#{:02x}{:02x}{:02x}".format(
         round(a[0] + (b[0] - a[0]) * t),
         round(a[1] + (b[1] - a[1]) * t),
         round(a[2] + (b[2] - a[2]) * t),
     )
+
+
+def blend(c1: str, c2: str, t: float) -> str:
+    """Mix two colors. Under the ANSI palette there's nothing honest to
+    blend (the terminal owns the real values), so return c1 untouched."""
+    if palette.is_ansi:
+        return c1
+    t = max(0.0, min(1.0, t))
+    return _blend_rgb(c1, c2, round(t * 256))
 
 def can_blend() -> bool:
     return not palette.is_ansi

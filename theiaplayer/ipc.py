@@ -73,6 +73,7 @@ class IpcServer:
             self._server = None
 
     async def stop(self) -> None:
+        was_owner = self._running and self._server is not None
         self._running = False
         if self._server is not None:
             self._server.close()
@@ -81,11 +82,12 @@ class IpcServer:
             except Exception:
                 pass
             self._server = None
-        try:
-            if SOCKET_PATH.exists():
-                SOCKET_PATH.unlink(missing_ok=True)
-        except Exception:
-            pass
+        if was_owner:
+            try:
+                if SOCKET_PATH.exists():
+                    SOCKET_PATH.unlink(missing_ok=True)
+            except Exception:
+                pass
 
     async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -132,7 +134,10 @@ class IpcServer:
             app.action_prev_track()
             return {"status": "ok", "action": "prev"}
         elif cmd == "stop":
-            app.action_stop()
+            if hasattr(app, "action_stop"):
+                app.action_stop()
+            elif app.player is not None:
+                app.player.set_paused(True)
             return {"status": "ok", "action": "stop"}
         elif cmd == "mute":
             app.action_mute()

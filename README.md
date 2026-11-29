@@ -239,3 +239,8 @@ Para ejecutar una simulación interactiva completa de la TUI en caliente (levant
 ## license
 
 [MIT](LICENSE) — Fork maintained by [@rodmera](https://github.com/rodmera) (rodrigo@theia.cl). Original design and core implementation by [@Gheat1](https://github.com/Gheat1).
+
+## v2.6.0 — Optimización de RAM/CPU y estabilidad
+- Reutilización de widget `TGPImage` + `cleanup()` explícito en `CoverArt` y tamaño de portada 512 px (`theiaplayer/art.py`, `api.py`).
+- Caché LRU en `anim._rgb`/`_blend_rgb` y `_spotlight_memory_cache` (cap 32), cierre explícito de `genai.Client` y throttle en `_on_position` (`MPRIS` / `_check_autoplay`).
+- Corrección de `sleep_timer` (`set_paused(True)`), `_eq_enabled` en `SignalPathModal` y `IpcServer.stop()` sin borrar sockets ajenos.

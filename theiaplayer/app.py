@@ -196,10 +196,19 @@ def _run_gemini_spotlight_query(album_name: str, artist_name: str) -> dict | Non
             f"}}\n"
             f"Sé sumamente preciso y verídico históricamente en los datos."
         )
-        response = client.models.generate_content(
-            model="gemini-3.5-flash",
-            contents=prompt
-        )
+        response = None
+        try:
+            response = client.models.generate_content(
+                model="gemini-3.5-flash",
+                contents=prompt
+            )
+        finally:
+            close_fn = getattr(client, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
         if not response or not response.text:
             return None
         cleaned_text = response.text.strip()
@@ -351,25 +360,33 @@ class TheIAPlayerApp(KitApp):
         self._ipc_server = None
 
     def _read_spotlight(self, album_id: str | None) -> dict | None:
-        """Read spotlight data with L1 in-memory cache and L2 disk cache."""
+        """Read spotlight data with L1 in-memory cache (LRU cap 32) and L2 disk cache."""
         if not album_id:
             return None
         mem_cache = getattr(self, "_spotlight_memory_cache", None)
         if mem_cache is not None and album_id in mem_cache:
-            return mem_cache[album_id]
+            val = mem_cache.pop(album_id)
+            mem_cache[album_id] = val
+            return val
         cached = self.dirs.read_cache(f"spotlight-{album_id}") if hasattr(self, "dirs") else None
         if cached:
             if mem_cache is not None:
+                while len(mem_cache) >= 32:
+                    mem_cache.pop(next(iter(mem_cache)))
                 mem_cache[album_id] = cached
             return cached
         return None
 
     def _write_spotlight(self, album_id: str | None, data: dict | None) -> None:
-        """Write spotlight data to L1 in-memory cache and L2 persistent disk cache."""
+        """Write spotlight data to L1 in-memory cache (LRU cap 32) and L2 persistent disk cache."""
         if not album_id or not data:
             return
         mem_cache = getattr(self, "_spotlight_memory_cache", None)
         if mem_cache is not None:
+            if album_id in mem_cache:
+                mem_cache.pop(album_id)
+            while len(mem_cache) >= 32:
+                mem_cache.pop(next(iter(mem_cache)))
             mem_cache[album_id] = data
         if hasattr(self, "dirs"):
             self.dirs.write_cache(f"spotlight-{album_id}", data)
@@ -599,7 +616,7 @@ class TheIAPlayerApp(KitApp):
                     target_vol = int(self._sleep_timer_initial_vol * fade_ratio)
                     self.player.set_volume(max(0, target_vol))
                 elif remaining <= 0:
-                    self.player.pause()
+                    self.player.set_paused(True)
                     self.player.set_volume(self._sleep_timer_initial_vol)
                     self._sleep_timer_end = None
                     self._sleep_timer_mode = None
@@ -1845,7 +1862,7 @@ class TheIAPlayerApp(KitApp):
             "replaygain": self._pcfg.get("replaygain", "album"),
             "replaygain_preamp": self._pcfg.get("replaygain_preamp", 0.0),
             "gapless": self._pcfg.get("gapless", "yes"),
-            "eq_enabled": getattr(self, "_eq_enabled", False),
+            "eq_enabled": bool(self._pcfg.get("equalizer", {}).get("enabled", False)),
             "ao": getattr(self.player, "_ao", "pipewire") if self.player else "pipewire",
             "audio_exclusive": self._pcfg.get("audio_exclusive", False),
         }
@@ -2616,7 +2633,9 @@ class TheIAPlayerApp(KitApp):
             return
         now = self.query_one("#now", NowPlaying)
         now.set_progress(position, duration)
-        if self.mpris is not None:
+        last_mpris = getattr(self, "_last_mpris_pos", -10.0)
+        if self.mpris is not None and (abs(position - last_mpris) >= 5.0 or position < last_mpris):
+            self._last_mpris_pos = position
             self.mpris.set_position(position)
         if position > 3:
             self._end_failures = 0
@@ -2625,10 +2644,10 @@ class TheIAPlayerApp(KitApp):
             if position >= min(duration / 2, 240):
                 self._scrobbled = True
                 self._scrobble(song.id, True)
-        self._check_autoplay()
-        # crash-safe resume point, at most every 10s
+        # crash-safe resume point & autoplay check, at most every 10s
         if position - self._last_persist >= 10 or position < self._last_persist:
             self._last_persist = position
+            self._check_autoplay()
             self._persist_queue(position)
 
     def _on_track_end(self, failed: bool) -> None:
