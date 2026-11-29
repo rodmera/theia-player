@@ -500,7 +500,7 @@ class TheIAPlayerApp(KitApp):
         now.repeat = self.queue.repeat
         self._render_queue()
 
-        self.set_interval(1 / 8, self._heartbeat)
+        self.set_interval(1 / 4, self._heartbeat)
         self.set_interval(180, self._maybe_auto_refresh)
 
         if not playermod.MPV_AVAILABLE:
@@ -594,7 +594,10 @@ class TheIAPlayerApp(KitApp):
     # ── the heartbeat (all constant animation) ────────────────────────
     def _heartbeat(self) -> None:
         try:
-            now = self.query_one("#now", NowPlaying)
+            now = getattr(self, "_cached_now", None)
+            if now is None:
+                now = self.query_one("#now", NowPlaying)
+                self._cached_now = now
             is_playing = bool(self.player is not None and self.player.active and not self.player.paused)
             if self.player is not None:
                 now.set_playing(is_playing)
@@ -605,7 +608,11 @@ class TheIAPlayerApp(KitApp):
                         self.screen.update_time(self.player.position)
 
             if is_playing:
-                self.query_one("#logo", Logo).tick()
+                logo = getattr(self, "_cached_logo", None)
+                if logo is None:
+                    logo = self.query_one("#logo", Logo)
+                    self._cached_logo = logo
+                logo.tick()
 
             # Sleep timer check & fade out
             if self._sleep_timer_end is not None and self.player is not None and self.player.active:
