@@ -32,27 +32,20 @@ from ricekit.modals import HelpModal
 from ricekit.storage import AppDirs
 from ricekit.widgets import NavList, Splitter
 
-import sys
-from theiaplayer import anim, config as playerconfig, discord_rpc, player as playermod
-if sys.platform == "darwin":
-    from theiaplayer import nowplaying_mac as mprismod
-else:
-    from theiaplayer import mpris as mprismod
+from theiaplayer import anim, config as playerconfig, mpris as mprismod, player as playermod
 from theiaplayer.api import SubsonicClient, SubsonicError
 from theiaplayer.art import CoverArt
 from theiaplayer.models import Album, Artist, Playlist, Song
 from theiaplayer.playqueue import PlayQueue
-from theiaplayer.screens import InputModal, LyricsModal, OnboardingScreen, SearchModal, PlaylistPickerModal, SpotlightModal
-from theiaplayer.widgets import ClickList, Logo, NowPlaying, PAUSE_GLYPH, PLAY_GLYPH, QueueList, SidebarList
+from theiaplayer.screens import InputModal, LyricsModal, OnboardingScreen, SearchModal, PlaylistPickerModal
+from theiaplayer.widgets import ClickList, Logo, NowPlaying, PAUSE_GLYPH, PLAY_GLYPH
 
 VIEWS = [
-    ("home", "home"),
     ("all-songs", "all tracks"),
     ("newest", "recently added"),
     ("recent", "recently played"),
     ("frequent", "most played"),
     ("starred", "starred"),
-    ("radio", "radio en vivo"),
     ("shuffle-all", "shuffle everything"),
 ]
 VIEW_LABELS = dict(VIEWS)
@@ -73,49 +66,6 @@ ALBUM_LIST_TYPES = {
     "albums-starred": "starred",
 }
 
-
-_CACHED_GEMINI_KEY: str | None = None
-
-def get_gemini_api_key() -> str | None:
-    """Resolve GEMINI_API_KEY from process environment or common .env files with in-memory caching."""
-    global _CACHED_GEMINI_KEY
-    if _CACHED_GEMINI_KEY:
-        return _CACHED_GEMINI_KEY
-
-    api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-    if api_key:
-        _CACHED_GEMINI_KEY = api_key
-        return api_key
-
-    for env_file in (
-        os.path.expanduser("~/.openclaw/.env"),
-        os.path.expanduser("~/.openclaw/workspace/.env"),
-        os.path.expanduser("~/.config/theia-player/.env"),
-        os.path.expanduser("~/.bashrc"),
-        os.path.expanduser("~/.zshrc"),
-    ):
-        if os.path.exists(env_file):
-            try:
-                with open(env_file, "r", encoding="utf-8", errors="ignore") as ef:
-                    for line in ef:
-                        line = line.strip()
-                        if line.startswith("export "):
-                            line = line[7:].strip()
-                        if line.startswith("GEMINI_API_KEY="):
-                            val = line.split("=", 1)[1].strip().strip("\"'")
-                            if val:
-                                os.environ["GEMINI_API_KEY"] = val
-                                _CACHED_GEMINI_KEY = val
-                                return val
-                        elif line.startswith("GOOGLE_API_KEY="):
-                            val = line.split("=", 1)[1].strip().strip("\"'")
-                            if val:
-                                os.environ["GOOGLE_API_KEY"] = val
-                                _CACHED_GEMINI_KEY = val
-                                return val
-            except Exception:
-                pass
-    return None
 
 HELP_SECTIONS = [
     (
@@ -172,60 +122,6 @@ HELP_SECTIONS = [
 
 APP_STARTED: bool = False
 
-def _run_gemini_spotlight_query(album_name: str, artist_name: str) -> dict | None:
-    api_key = get_gemini_api_key()
-    if not api_key:
-        return None
-    try:
-        from google import genai
-        client = genai.Client(api_key=api_key)
-        prompt = (
-            f"Devuelve exclusivamente un objeto JSON plano con la siguiente estructura exacta, sin Markdown ni bloques de código, "
-            f"sobre el álbum '{album_name}' del artista '{artist_name}':\n"
-            f"{{\n"
-            f"  \"album\": \"Nombre del álbum\",\n"
-            f"  \"artist\": \"Nombre del artista\",\n"
-            f"  \"year\": \"Año de lanzamiento (ej. 1983)\",\n"
-            f"  \"label\": \"Sello discográfico (ej. Sire Records)\",\n"
-            f"  \"genre\": \"Géneros musicales (ej. New Wave / Synth-Pop)\",\n"
-            f"  \"producer\": \"Productor o ingenieros de mezcla (ej. George Martin)\",\n"
-            f"  \"composers\": \"Compositores principales (ej. Lennon / McCartney)\",\n"
-            f"  \"key_musicians\": \"Músicos destacados e instrumentos (ej. Ringo Starr (batería))\",\n"
-            f"  \"trivia\": \"Dato curioso, anécdota de grabación o trivia interesante en un solo párrafo largo y fascinante (en español neutro) de no más de 3-4 líneas.\",\n"
-            f"  \"booklet_notes\": \"Notas extendidas estilo cuadernillo digital (Liner Notes), incluyendo detalles musicales pista por pista o contexto histórico en 2-3 párrafos detallados.\"\n"
-            f"}}\n"
-            f"Sé sumamente preciso y verídico históricamente en los datos."
-        )
-        response = None
-        try:
-            response = client.models.generate_content(
-                model="gemini-3.5-flash",
-                contents=prompt
-            )
-        finally:
-            close_fn = getattr(client, "close", None)
-            if callable(close_fn):
-                try:
-                    close_fn()
-                except Exception:
-                    pass
-        if not response or not response.text:
-            return None
-        cleaned_text = response.text.strip()
-        if cleaned_text.startswith("```"):
-            lines_text = cleaned_text.splitlines()
-            if lines_text[0].startswith("```"):
-                lines_text = lines_text[1:]
-            if lines_text[-1].startswith("```"):
-                lines_text = lines_text[:-1]
-            cleaned_text = "\n".join(lines_text).strip()
-        data = json.loads(cleaned_text)
-        data["status"] = "cached"
-        return data
-    except Exception:
-        return None
-
-
 class TheIAPlayerApp(KitApp):
     TITLE = "theia-player"
 
@@ -265,17 +161,7 @@ class TheIAPlayerApp(KitApp):
         Binding("N", "toggle_notifications", "silent", show=True),
         Binding("P", "toggle_private_mode", "private", show=True),
         Binding("L", "show_lyrics", "lyrics", show=True),
-        Binding("C", "copy_text", "roon credits", show=True),
-        Binding("ctrl+e,y", "show_equalizer", "eq", show=True),
-        Binding("ctrl+g", "switch_server", "switch server", show=True),
         Binding("ctrl+d", "switch_audio_device", "audio device", show=True),
-        Binding("ctrl+s", "show_signal_path", "signal path", show=True),
-        Binding("ctrl+f", "show_focus_filter", "focus filter", show=True),
-        Binding("ctrl+w", "show_moods", "ambientes", show=True),
-        Binding("ctrl+v", "show_album_versions", "versions", show=True),
-        Binding("Z,ctrl+t", "show_sleep_timer", "sleep timer", show=True),
-        Binding("V", "cycle_visualizer_style", "visualizer", show=True),
-        Binding("I", "show_listening_stats", "stats", show=True),
         Binding("backspace,escape,alt+left", "go_back", "volver", show=True),
         Binding("alt+a", "filter_albums", "albums", show=False),
         Binding("alt+s", "filter_singles", "singles/EPs", show=False),
@@ -311,9 +197,6 @@ class TheIAPlayerApp(KitApp):
     def __init__(self, client: SubsonicClient | None = None, ao: str | None = None, player: Any | None = None) -> None:
         # Load config BEFORE super().__init__() so we can patch class BINDINGS
         self.dirs = AppDirs("theia-player")
-        self._audio_cache_dir = self.dirs.cache_dir / "audio"
-        self._audio_cache_dir.mkdir(parents=True, exist_ok=True)
-        self._active_downloads: set[str] = set()
         _pcfg = playerconfig.load(self.dirs.config_file.parent)
         playerconfig.write_default(self.dirs.config_file.parent)
         TheIAPlayerApp.BINDINGS = playerconfig.build_bindings(_pcfg.get("keybinds", {}))
@@ -326,7 +209,6 @@ class TheIAPlayerApp(KitApp):
         self.queue = PlayQueue()
         self.player = None
         self.mpris: mprismod.MprisController | None = None
-        self.discord: discord_rpc.DiscordController | None = None
         self._notify_on: bool = bool(_pcfg.get("desktop_notifications", True))
         self._selection: set[str] = set()  # selected song IDs
         self.view: str = "all-songs"  # sidebar view id (or "pl:<id>", or "artist:<id>")
@@ -352,44 +234,9 @@ class TheIAPlayerApp(KitApp):
         self._current_artist_songs: list[Song] = []
         self._current_artist_name: str = ""
         self._collapsed_folders: set[str] = set()
-        self._spotlight_memory_cache: dict[str, dict] = {}
-        self._spotlight_in_flight: set[str] = set()
-        self._sleep_timer_end: float | None = None
-        self._sleep_timer_mode: str | None = None
-        self._sleep_timer_initial_vol: int = 80
         self._ipc_server = None
 
-    def _read_spotlight(self, album_id: str | None) -> dict | None:
-        """Read spotlight data with L1 in-memory cache (LRU cap 32) and L2 disk cache."""
-        if not album_id:
-            return None
-        mem_cache = getattr(self, "_spotlight_memory_cache", None)
-        if mem_cache is not None and album_id in mem_cache:
-            val = mem_cache.pop(album_id)
-            mem_cache[album_id] = val
-            return val
-        cached = self.dirs.read_cache(f"spotlight-{album_id}") if hasattr(self, "dirs") else None
-        if cached:
-            if mem_cache is not None:
-                while len(mem_cache) >= 32:
-                    mem_cache.pop(next(iter(mem_cache)))
-                mem_cache[album_id] = cached
-            return cached
-        return None
 
-    def _write_spotlight(self, album_id: str | None, data: dict | None) -> None:
-        """Write spotlight data to L1 in-memory cache (LRU cap 32) and L2 persistent disk cache."""
-        if not album_id or not data:
-            return
-        mem_cache = getattr(self, "_spotlight_memory_cache", None)
-        if mem_cache is not None:
-            if album_id in mem_cache:
-                mem_cache.pop(album_id)
-            while len(mem_cache) >= 32:
-                mem_cache.pop(next(iter(mem_cache)))
-            mem_cache[album_id] = data
-        if hasattr(self, "dirs"):
-            self.dirs.write_cache(f"spotlight-{album_id}", data)
 
     # ── layout ────────────────────────────────────────────────────────
     def compose(self):
@@ -398,7 +245,7 @@ class TheIAPlayerApp(KitApp):
             yield Static(id="status")
         with Horizontal(id="main"):
             with Vertical(id="sidebar-panel", classes="panel"):
-                yield SidebarList(id="sidebar-list")
+                yield ClickList(id="sidebar-list")
             yield Splitter("#sidebar-panel", on_resized=self._persist_width, id="split1")
             with Vertical(id="tracks-panel", classes="panel"):
                 yield ClickList(id="tracks-list")
@@ -406,12 +253,11 @@ class TheIAPlayerApp(KitApp):
             with Vertical(id="side"):
                 yield CoverArt(id="art-panel")
                 with Vertical(id="queue-panel", classes="panel"):
-                    yield QueueList(id="queue-list")
+                    yield ClickList(id="queue-list")
         yield NowPlaying(id="now")
         yield Footer()
 
     def on_mount(self) -> None:
-        get_gemini_api_key()
         self._loop = asyncio.get_running_loop()  # for mpv-thread callbacks
         from theiaplayer.ipc import IpcServer
         self._ipc_server = IpcServer(self)
@@ -453,11 +299,6 @@ class TheIAPlayerApp(KitApp):
         saved_vol = round(saved_vol / 5) * 5
         self.player.set_volume(saved_vol)
         
-        # Apply equalizer on startup if enabled
-        eq_cfg = pcfg.get("equalizer", {})
-        if eq_cfg.get("enabled", False):
-            self.player.set_equalizer(eq_cfg.get("bands", []))
-
         mpris_callbacks = {
             "play": lambda: self._loop.call_soon_threadsafe(self.action_play),
             "pause": lambda: self._loop.call_soon_threadsafe(self.action_pause),
@@ -468,10 +309,6 @@ class TheIAPlayerApp(KitApp):
             "set_position": lambda pos: self._loop.call_soon_threadsafe(self.seek_fraction, pos / (self.queue.current.duration if self.queue.current and self.queue.current.duration > 0 else 1.0)),
         }
         self.mpris = mprismod.create(mpris_callbacks)
-        self.discord = discord_rpc.create(
-            pcfg.get("discord_app_id", ""),
-            enabled=bool(pcfg.get("discord_rich_presence", False)),
-        )
         now = self.query_one("#now", NowPlaying)
         now.volume = self.player.volume
 
@@ -568,7 +405,6 @@ class TheIAPlayerApp(KitApp):
         # Load the cover art of the restored song on startup (now that client is ready)
         if self.queue.current and self.queue.current.cover_art:
             self._load_art(self.queue.current.cover_art, f"song-{self.queue.current.id}")
-        self._prefetch_upcoming_spotlights()
 
     def _render_status(self) -> None:
         if self.client is None:
@@ -577,15 +413,6 @@ class TheIAPlayerApp(KitApp):
         text = Text()
         if getattr(self, "private_mode", False):
             text.append("[Private] ", style="bold #ff007f")
-        if self._sleep_timer_end is not None:
-            import time
-            rem = max(0, int(self._sleep_timer_end - time.time()))
-            mins = int(rem // 60)
-            text.append(f"[💤 {mins}m] ", style="bold #a6e3a1")
-        elif getattr(self, "_sleep_timer_mode", None) == "track":
-            text.append("[💤 track] ", style="bold #a6e3a1")
-        elif getattr(self, "_sleep_timer_mode", None) == "album":
-            text.append("[💤 album] ", style="bold #a6e3a1")
         text.append(f"{self.client.username}@{host}", style=palette.dim)
         from theiaplayer import __version__
         text.append(f" · v{__version__}", style=palette.dim)
@@ -621,28 +448,12 @@ class TheIAPlayerApp(KitApp):
                     self._cached_logo = logo
                 logo.tick()
 
-            # Sleep timer check & fade out
-            if self._sleep_timer_end is not None and self.player is not None and self.player.active:
-                import time
-                remaining = self._sleep_timer_end - time.time()
-                if remaining <= 30.0 and remaining > 0:
-                    fade_ratio = max(0.0, remaining / 30.0)
-                    target_vol = int(self._sleep_timer_initial_vol * fade_ratio)
-                    self.player.set_volume(max(0, target_vol))
-                elif remaining <= 0:
-                    self.player.set_paused(True)
-                    self.player.set_volume(self._sleep_timer_initial_vol)
-                    self._sleep_timer_end = None
-                    self._sleep_timer_mode = None
-                    self._render_status()
-                    self.notify("💤 Temporizador: reproducción pausada", timeout=4)
-
             busy = any(
                 not w.is_finished
                 for w in self.workers
                 if w.group in ("lib", "songs")
             )
-            viz_settling = any(h > 0.01 or p > 0.01 for h, p in zip(now.viz.heights, now.viz.peaks))
+            viz_settling = any(h > 0.01 for h in now.viz.heights)
             needs_now_tick = (
                 is_playing
                 or busy
@@ -1036,68 +847,7 @@ class TheIAPlayerApp(KitApp):
 
     # ── loading songs into the tracks pane ────────────────────────────
     async def _fetch_songs_for_view(self, view_id: str) -> list[Song]:
-        if view_id == "home":
-            try:
-                # 1. Determine which album to spotlight (prefer currently playing song's album)
-                current_song = self.queue.current
-                album_id = current_song.album_id if (current_song and current_song.album_id) else None
-                album_name = current_song.album if (current_song and current_song.album) else None
-                artist_name = current_song.artist if (current_song and current_song.artist) else None
-
-                if not album_id:
-                    # Fallback: pick a recent album as Album of the Day
-                    album_list = await self.client.get_album_list("recent", size=30)
-                    if not album_list:
-                        return []
-                    today_str = time.strftime("%Y-%m-%d")
-                    rng = random.Random(today_str)
-                    selected_album = rng.choice(album_list)
-                    album_id = selected_album.id
-                    album_name = selected_album.name
-                    artist_name = selected_album.artist
-
-                # Check if we already have this album's full tracklist cached in home-album-{album_id}
-                cached_album = self.dirs.read_cache(f"home-album-{album_id}")
-                if cached_album and cached_album.get("songs"):
-                    songs = [Song.from_dict(s) for s in cached_album["songs"]]
-                else:
-                    # 2. Fetch songs of that selected album from Subsonic
-                    songs = await self.client.get_album_songs(album_id)
-                    if songs:
-                        self.dirs.write_cache(f"home-album-{album_id}", {"songs": [s.to_dict() for s in songs]})
-
-                # 3. Handle Album Spotlight trivia & local JSON cache
-                self._current_spotlight_album_id = album_id
-                cached = self._read_spotlight(album_id)
-
-                if not cached:
-                    # Populate initial instant cache from local track tags/Subsonic metadata
-                    first_song = songs[0] if songs else None
-                    cached = {
-                        "album": album_name or (first_song.album if first_song else "N/A"),
-                        "artist": artist_name or (first_song.artist if first_song else "N/A"),
-                        "year": str(first_song.year) if (first_song and first_song.year) else "N/A",
-                        "label": "N/A",
-                        "genre": first_song.genre if (first_song and first_song.genre) else "N/A",
-                        "trivia": "",
-                        "status": "pending",
-                    }
-                    self._write_spotlight(album_id, cached)
-
-                self._current_spotlight_text = cached.get("trivia", "")
-
-                # Call Gemini if trivia OR credits are missing
-                has_trivia = bool(cached.get("trivia"))
-                has_credits = any(cached.get(k) and cached.get(k) != "N/A" for k in ("producer", "composers", "key_musicians"))
-                if not has_trivia or not has_credits:
-                    api_key = get_gemini_api_key()
-                    if api_key:
-                        self._fetch_spotlight_trivia_async(album_id, album_name or "N/A", artist_name or "N/A")
-
-                return songs
-            except Exception:
-                return []
-        elif view_id == "all-songs":
+        if view_id == "all-songs":
             return await self.client.get_all_songs()
         elif view_id == "shuffle-all":
             songs = await self.client.get_all_songs()
@@ -1134,84 +884,9 @@ class TheIAPlayerApp(KitApp):
             return await self.client.get_album_songs(aid)
         return []
 
-    @work(exclusive=True, group="spotlight_gen")
-    async def _fetch_spotlight_trivia_async(self, album_id: str, album_name: str, artist_name: str) -> None:
-        if album_id in self._spotlight_in_flight:
-            return
-        self._spotlight_in_flight.add(album_id)
-        existing = self._read_spotlight(album_id) or {}
-        try:
-            loop = asyncio.get_running_loop()
-            data = await loop.run_in_executor(None, _run_gemini_spotlight_query, album_name, artist_name)
-            if data:
-                for k in ("album", "artist", "year", "label", "genre", "producer", "composers", "key_musicians"):
-                    if not data.get(k) or data.get(k) == "N/A":
-                        data[k] = existing.get(k, "N/A")
 
-                data["status"] = "cached"
-                self._write_spotlight(album_id, data)
-                
-                if getattr(self, "_current_spotlight_album_id", None) == album_id:
-                    self._current_spotlight_text = data.get("trivia", "")
-                    if self.view == "home":
-                        self._render_home_spotlight()
-            else:
-                existing["status"] = "failed"
-                self._write_spotlight(album_id, existing)
-        except Exception as e:
-            existing["status"] = "failed"
-            existing["error"] = str(e)
-            self._write_spotlight(album_id, existing)
-        finally:
-            self._spotlight_in_flight.discard(album_id)
 
-    def _render_home_spotlight(self) -> None:
-        self._show_songs(self._songs, "home · spotlight")
 
-    def _prefetch_upcoming_spotlights(self) -> None:
-        """Pro-actively prefetch and cache Spotlight reviews for upcoming albums in queue."""
-        if not hasattr(self, "queue") or not self.queue or not self.queue.songs:
-            return
-
-        api_key = get_gemini_api_key()
-        if not api_key:
-            return
-
-        curr_idx = getattr(self.queue, "index", 0)
-        upcoming = self.queue.songs[curr_idx + 1 : curr_idx + 6]
-        seen_albums = set()
-
-        curr_album = self.queue.current.album_id if (self.queue and self.queue.current) else None
-        if curr_album:
-            seen_albums.add(curr_album)
-
-        for s in upcoming:
-            if s.album_id and s.album_id not in seen_albums:
-                seen_albums.add(s.album_id)
-                cached = self._read_spotlight(s.album_id)
-                if not cached or not cached.get("trivia") or not cached.get("producer") or cached.get("status") == "failed":
-                    self._prefetch_single_spotlight_async(s.album_id, s.album or "N/A", s.artist or "N/A")
-
-    @work(group="spotlight_prefetch")
-    async def _prefetch_single_spotlight_async(self, album_id: str, album_name: str, artist_name: str) -> None:
-        if not hasattr(self, "_active_spotlight_prefetches"):
-            self._active_spotlight_prefetches = set()
-        if album_id in self._active_spotlight_prefetches:
-            return
-        self._active_spotlight_prefetches.add(album_id)
-        try:
-            loop = asyncio.get_running_loop()
-            data = await loop.run_in_executor(None, _run_gemini_spotlight_query, album_name, artist_name)
-            if data:
-                self._write_spotlight(album_id, data)
-                if getattr(self, "_current_spotlight_album_id", None) == album_id:
-                    self._current_spotlight_text = data.get("trivia", "")
-                    if self.view == "home":
-                        self._render_home_spotlight()
-        except Exception:
-            pass
-        finally:
-            self._active_spotlight_prefetches.discard(album_id)
 
     @work(exclusive=True, group="songs")
     async def _play_view_from_top(self, view_id: str) -> None:
@@ -1254,66 +929,6 @@ class TheIAPlayerApp(KitApp):
         if self.view in ALBUM_VIEW_LABELS:
             return self._get_album_options()
         options = []
-        if self.view == "home" and getattr(self, "_current_spotlight_album_id", None):
-            cached = self._read_spotlight(self._current_spotlight_album_id)
-            spotlight_text = getattr(self, "_current_spotlight_text", "")
-
-            # Only render the spotlight block when there is actual content to show
-            has_content = bool(cached) or bool(spotlight_text)
-            if has_content:
-                # Dynamic width calculation based on central column (#tracks-panel) width
-                target_width = 72
-                try:
-                    panel = self.query_one("#tracks-panel")
-                    if panel and panel.size.width > 12:
-                        # Account for panel border (2) + left indentation (2) + scrollbar/right margin (4)
-                        target_width = max(35, panel.size.width - 8)
-                except Exception:
-                    pass
-
-                options.append(Option(Text(""), disabled=True))
-                options.append(Option(Text("  📌 ALBUM SPOTLIGHT   [C] roon credits  ·  [ctrl+s] signal path", style=f"bold {palette.lav}"), disabled=True))
-                options.append(Option(Text(""), disabled=True))
-
-                if cached:
-                    album = cached.get("album", "N/A")
-                    artist = cached.get("artist", "N/A")
-                    year = cached.get("year", "N/A")
-                    label = cached.get("label", "N/A")
-                    genre = cached.get("genre", "N/A")
-                    trivia = cached.get("trivia") or cached.get("text") or spotlight_text or ""
-
-                    producer = cached.get("producer")
-                    composers = cached.get("composers")
-                    key_musicians = cached.get("key_musicians")
-
-                    options.append(Option(Text(f"  💿 Álbum:   {album}", style=f"bold {palette.text}"), disabled=True))
-                    options.append(Option(Text(f"  👤 Artista: {artist}", style=f"bold {palette.text}"), disabled=True))
-                    options.append(Option(Text(f"  📅 Año:     {year}", style=palette.sub), disabled=True))
-                    options.append(Option(Text(f"  🏷️ Sello:   {label}", style=palette.sub), disabled=True))
-                    options.append(Option(Text(f"  🎸 Género:  {genre}", style=palette.sub), disabled=True))
-                    if producer and producer != "N/A":
-                        options.append(Option(Text(f"  🎛️ Mezcla:  {producer}", style=f"bold {palette.text}"), disabled=True))
-                    if composers and composers != "N/A":
-                        options.append(Option(Text(f"  ✍️ Autor:   {composers}", style=f"bold {palette.text}"), disabled=True))
-                    if key_musicians and key_musicians != "N/A":
-                        options.append(Option(Text(f"  🎷 Músicos: {key_musicians}", style=f"bold {palette.text}"), disabled=True))
-
-                    if trivia:
-                        options.append(Option(Text(""), disabled=True))
-                        import textwrap
-                        for line in textwrap.wrap(trivia, width=target_width):
-                            options.append(Option(Text(f"  {line}", style=palette.text), disabled=True))
-                elif spotlight_text:
-                    options.append(Option(Text(""), disabled=True))
-                    import textwrap
-                    for line in textwrap.wrap(spotlight_text, width=target_width):
-                        options.append(Option(Text(f"  {line}", style=palette.dim), disabled=True))
-
-                options.append(Option(Text(""), disabled=True))
-                options.append(Option(Text("  " + "─" * min(target_width, 140), style=palette.faint), disabled=True))
-                options.append(Option(Text(""), disabled=True))
-
         for s in self._songs:
             options.append(self._song_row(s))
             
@@ -1652,24 +1267,10 @@ class TheIAPlayerApp(KitApp):
             self.pop_screen()
             self.action_show_lyrics()
         
-        # Audio cache implementation
         if getattr(song, "stream_url", None):
             self.player.play(song.stream_url, start=0.0)
         else:
-            audio_path = self._get_cached_audio_path(song)
-            if audio_path and audio_path.exists():
-                self.player.play(str(audio_path), start=resume_at)
-            else:
-                self.player.play(self.client.stream_url(song.id), start=resume_at)
-                self._cache_audio_async(song)
-
-        # Auto-EQ: adjust parametric EQ bands to the matching curve for current track's genre
-        eq_cfg = self._pcfg.get("equalizer", {})
-        if eq_cfg.get("enabled", False) and eq_cfg.get("preset") == "auto" and self.player is not None:
-            from theiaplayer.screens import PRESETS, resolve_genre_preset
-            matched_preset = resolve_genre_preset(song.genre)
-            gains = PRESETS.get(matched_preset, PRESETS["flat"])
-            self.player.set_equalizer(gains)
+            self.player.play(self.client.stream_url(song.id), start=resume_at)
 
         # Track playback start timestamp for rapid failure detection
         import time
@@ -1710,9 +1311,7 @@ class TheIAPlayerApp(KitApp):
             self.mpris.set_song(song, str(art_path) if art_path else "")
             self.mpris.set_playing(True)
         self._send_notification(song)
-        self._update_discord(song)
         self._check_autoplay()
-        self._prefetch_upcoming_spotlights()
 
     def _refresh_song_markers(self) -> None:
         """Re-render the tracks pane so the ♪ marker follows the player."""
@@ -1831,18 +1430,6 @@ class TheIAPlayerApp(KitApp):
         self._render_status()
         self.notify(f"private mode {'on' if self.private_mode else 'off'}", timeout=2)
 
-    def action_switch_server(self) -> None:
-        config = self.dirs.load_config()
-        profiles = config.get("profiles", {})
-        if not profiles:
-            self.notify("No alternative server profiles found in config.toml", severity="warning", timeout=4)
-            return
-        active_profile = self.dirs.load_state().get("active_profile", "default")
-        from theiaplayer.screens import ServerSwitcherModal
-        self.push_screen(
-            ServerSwitcherModal(list(profiles.keys()), active_profile),
-            self._on_server_selected
-        )
 
     def _on_server_selected(self, selected: str | None) -> None:
         if selected:
@@ -1868,41 +1455,7 @@ class TheIAPlayerApp(KitApp):
         except Exception as e:
             self.notify(f"Connection failed: {e}", severity="error", timeout=4)
 
-    def action_show_signal_path(self) -> None:
-        from theiaplayer.screens import SignalPathModal
-        current_song = self.queue.current
-        audio_info = self.player.get_audio_info() if self.player else {}
-        player_opts = {
-            "replaygain": self._pcfg.get("replaygain", "album"),
-            "replaygain_preamp": self._pcfg.get("replaygain_preamp", 0.0),
-            "gapless": self._pcfg.get("gapless", "yes"),
-            "eq_enabled": bool(self._pcfg.get("equalizer", {}).get("enabled", False)),
-            "ao": getattr(self.player, "_ao", "pipewire") if self.player else "pipewire",
-            "audio_exclusive": self._pcfg.get("audio_exclusive", False),
-        }
-        self.push_screen(SignalPathModal(current_song, audio_info, player_opts))
 
-    def action_show_focus_filter(self) -> None:
-        from theiaplayer.screens import FocusModal
-        
-        def _on_focus_done(result) -> None:
-            if not result:
-                return
-            act = result.get("action")
-            if act == "clear":
-                self._pcfg["filters"] = dict(playerconfig.DEFAULT_FILTERS)
-                self.notify("Focus mode cleared", timeout=2)
-            elif act == "apply":
-                new_f = dict(playerconfig.DEFAULT_FILTERS)
-                new_f.update(result.get("filters", {}))
-                self._pcfg["filters"] = new_f
-                label = result.get("label", "custom")
-                self.notify(f"Focus Mode: {label}", timeout=3)
-            
-            if self._songs:
-                self._show_songs(self._songs, self._tracks_title(self.view))
-
-        self.push_screen(FocusModal(), _on_focus_done)
 
     def action_go_back(self) -> None:
         """Navigate back to the previous view in history."""
@@ -1928,19 +1481,6 @@ class TheIAPlayerApp(KitApp):
         title = self._tracks_title(prev_view)
         self.notify(f"← Volviendo a: {title}", timeout=2)
 
-    def action_show_moods(self) -> None:
-        from theiaplayer.screens import MoodsModal
-        
-        def _on_mood_selected(result) -> None:
-            if not result:
-                return
-            pid = result.get("playlist_id")
-            name = result.get("name", "Ambiente")
-            if pid:
-                self._play_view_from_top(f"pl:{pid}")
-                self.notify(f"Modo activado: {name}", timeout=3)
-
-        self.push_screen(MoodsModal(self._playlists), _on_mood_selected)
 
     def action_switch_audio_device(self) -> None:
         if self.player is None:
@@ -2183,21 +1723,6 @@ class TheIAPlayerApp(KitApp):
             self.notify("Filter: All Releases", timeout=1.5)
 
     # ── discord ───────────────────────────────────────────────────────
-    def _update_discord(self, song: Song | None) -> None:
-        if self.discord is None:
-            return
-        if song is None:
-            self.discord.clear()
-            return
-        art_path = self.client.cached_art(song.cover_art) if (self.client and song.cover_art) else None
-        self.discord.update(
-            title=song.title,
-            artist=song.artist,
-            album=song.album,
-            art_url=f"file://{art_path}" if art_path else "",
-            position=self.player.position if self.player else 0.0,
-            duration=float(song.duration),
-        )
 
     # ── queue reorder ─────────────────────────────────────────────────
     def action_queue_move(self, direction: int) -> None:
@@ -2266,226 +1791,13 @@ class TheIAPlayerApp(KitApp):
         except Exception:
             pass
 
-    def action_copy_text(self) -> None:
-        """Open Roon-style Album Spotlight, Credits & Digital Booklet modal for current or highlighted song/album."""
-        song = self._highlighted_song() or self.queue.current
-        album_id = getattr(self, "_current_spotlight_album_id", None) if self.view == "home" else (song.album_id if song else None)
 
-        if not album_id and song and song.album_id:
-            album_id = song.album_id
-
-        cached = self._read_spotlight(album_id) if album_id else None
-        collaborators = []
-        booklet_text = ""
-
-        if cached:
-            album = cached.get("album", song.album if song else "N/A")
-            artist = cached.get("artist", song.artist if song else "N/A")
-            year = cached.get("year", str(song.year) if (song and song.year) else "N/A")
-            label = cached.get("label", "N/A")
-            genre = cached.get("genre", song.genre if (song and song.genre) else "N/A")
-            producer = cached.get("producer", "N/A")
-            composers = cached.get("composers", "N/A")
-            key_musicians = cached.get("key_musicians", "N/A")
-            trivia = cached.get("trivia") or cached.get("text") or getattr(self, "_current_spotlight_text", "") or ""
-            booklet_text = cached.get("booklet_notes", "")
-
-            # Parse individual collaborators categorized by role for relational search
-            import re
-            INSTRUMENT_WORDS = {
-                "voz", "voice", "vocals", "vocal", "guitarra", "guitar", "bajo", "bass",
-                "batería", "drums", "teclados", "keyboards", "piano", "sintetizador", "synths",
-                "synthesizer", "percusión", "percussion", "coros", "backing vocals",
-                "programación", "programming", "mezcla", "mixing", "producción", "production",
-                "productor", "producer", "remaster", "remastering", "n/a", "none", "unknown", "varios"
-            }
-
-            role_map = [
-                ("🎛️ Mezcla", producer),
-                ("✍️ Autor", composers),
-                ("🎷 Músicos", key_musicians),
-            ]
-
-            collab_lines = []
-            num = 1
-
-            for role_label, raw_val in role_map:
-                if raw_val and raw_val != "N/A":
-                    clean_str = re.sub(r"[\(\[\{].*?[\)\]\}]", "", raw_val)
-                    parts = re.split(r"[,/;]|(?:\s+&\s+)|(?:\s+and\s+)|(?:\s+y\s+)", clean_str, flags=re.IGNORECASE)
-                    names_for_role = []
-                    for p in parts:
-                        name = p.strip()
-                        if name and name.lower() not in INSTRUMENT_WORDS and len(name) >= 2 and name not in collaborators:
-                            if num <= 9:
-                                names_for_role.append(f"[{num}] {name}")
-                                collaborators.append(name)
-                                num += 1
-                    if names_for_role:
-                        collab_lines.append(f"  {role_label}:  " + "  ".join(names_for_role))
-
-            collab_section = ""
-            if collab_lines:
-                collab_section = "\n\n🔎 BÚSQUEDA DE COLABORADORES EN BIBLIOTECA:\n" + "\n".join(collab_lines)
-
-            audio_info = self.player.get_audio_info() if self.player else {}
-            codec = (song.suffix if song else audio_info.get("codec", "FLAC")).upper()
-            br = song.bit_rate if song else audio_info.get("bitrate", 0)
-
-            formatted = (
-                f"💿 Álbum:     {album}\n"
-                f"👤 Artista:   {artist}\n"
-                f"📅 Año:       {year}\n"
-                f"🏷️ Sello:     {label}\n"
-                f"🎸 Género:    {genre}\n"
-                f"🎛️ Mezcla:    {producer}\n"
-                f"✍️ Autor:     {composers}\n"
-                f"🎷 Músicos:   {key_musicians}\n\n"
-                f"📖 Reseña / Historia:\n{trivia}"
-                f"{collab_section}\n\n"
-                f"🔊 Cadena de Audio (Signal Path):\n"
-                f"  Formato: {codec} ({br} kbps) · Driver: {audio_info.get('ao', 'pipewire')}"
-            )
-        elif song:
-            formatted = (
-                f"🎵 Tema:      {song.title}\n"
-                f"👤 Artista:   {song.artist}\n"
-                f"💿 Álbum:     {song.album} ({song.year or 'N/A'})\n"
-                f"🎸 Género:    {song.genre or 'N/A'}\n"
-                f"🔊 Formato:   {(song.suffix or 'audio').upper()} ({song.bit_rate or '?'} kbps)"
-            )
-        else:
-            self.notify("No hay canción ni álbum seleccionado para ver créditos", timeout=3)
-            return
-
-        def do_copy(text: str):
-            if self.copy_to_clipboard(text):
-                self.notify("📌 Créditos y detalles copiados al portapapeles", timeout=3)
-
-        def _on_spotlight_done(result):
-            if isinstance(result, dict) and result.get("action") == "search":
-                q = result.get("query")
-                if q:
-                    from theiaplayer.screens import SearchModal
-                    self.push_screen(SearchModal(initial_query=q), self._search_done)
-
-        self.push_screen(
-            SpotlightModal(
-                "📌 ALBUM SPOTLIGHT & CRÉDITOS ROON",
-                formatted,
-                copy_callback=do_copy,
-                collaborators=collaborators,
-                booklet_text=booklet_text,
-            ),
-            _on_spotlight_done,
-        )
-        self.set_timer(0.05, lambda: self.refresh_cover_art(force=True))
-
-    @work(group="versions")
-    async def action_show_album_versions(self) -> None:
-        """Find and select alternative album versions/remasters (Roon Album Versions)."""
-        song = self._highlighted_song() or self.queue.current
-        if not song or not song.artist:
-            self.notify("Highlight or play a track first", timeout=3)
-            return
-
-        artist_name = song.artist
-        album_name = song.album or ""
-        
-        import re
-        base_title = re.sub(r"[\(\[\{].*?[\)\]\}]", "", album_name).strip()
-        if not base_title:
-            base_title = album_name
-
-        try:
-            results = await self.client.search(artist_name)
-            albums = [a for a in results.albums if base_title.lower() in a.name.lower() or a.name.lower() in base_title.lower()]
-            if not albums or len(albums) <= 1:
-                self.notify(f"No alternative versions found for '{base_title}'", timeout=3)
-                return
-
-            from theiaplayer.screens import AlbumVersionsModal
-            
-            def _on_version_selected(res):
-                if res and "album_id" in res:
-                    aid = res["album_id"]
-                    self._play_view_from_top(f"album:{aid}")
-                    self.notify("Playing selected album version", timeout=2)
-
-            self.push_screen(AlbumVersionsModal(base_title, albums), _on_version_selected)
-        except Exception as e:
-            self.notify(f"Could not query album versions: {e}", severity="error", timeout=4)
 
     # ── sleep timer ───────────────────────────────────────────────────
-    def action_show_sleep_timer(self) -> None:
-        from theiaplayer.screens import SleepTimerModal
-        import time
-        sleep_end = getattr(self, "_sleep_timer_end", None)
-        time_left = (sleep_end - time.time()) if sleep_end else None
-
-        def on_sleep_done(choice: str | None) -> None:
-            if choice is None:
-                return
-            if choice == "off":
-                self._sleep_timer_end = None
-                self._sleep_timer_mode = None
-                self.notify("Temporizador de apagado desactivado", timeout=2)
-            elif choice in ("15m", "30m", "45m", "60m", "90m"):
-                mins = int(choice[:-1])
-                self._sleep_timer_initial_vol = self.player.volume if self.player else 80
-                self._sleep_timer_end = time.time() + (mins * 60)
-                self._sleep_timer_mode = choice
-                self.notify(f"💤 Apagado programado en {mins} minutos", timeout=3)
-            elif choice in ("track", "album"):
-                self._sleep_timer_mode = choice
-                self._sleep_timer_end = None
-                label = "la canción actual" if choice == "track" else "el álbum actual"
-                self.notify(f"💤 Apagado programado al terminar {label}", timeout=3)
-            self._render_status()
-
-        self.push_screen(
-            SleepTimerModal(
-                current_mode=getattr(self, "_sleep_timer_mode", None),
-                time_left_s=time_left
-            ),
-            on_sleep_done,
-        )
 
     # ── visualizer style ──────────────────────────────────────────────
-    def action_cycle_visualizer_style(self) -> None:
-        now = self.query_one("#now", NowPlaying)
-        style = now.viz.cycle_style()
-        self.dirs.save_state({"visualizer_style": style})
-        self.notify(f"Visualizador: {style.upper()}", timeout=1.5)
 
     # ── listening stats ───────────────────────────────────────────────
-    @work(group="stats")
-    async def action_show_listening_stats(self) -> None:
-        from theiaplayer.screens import ListeningStatsModal
-        self.notify("Cargando estadísticas…", timeout=1.5)
-        try:
-            all_songs = await self.client.get_all_songs() if self.client else []
-            from collections import Counter
-            artist_counts = Counter(s.artist for s in all_songs if s.artist)
-            top_artists = [{"name": a, "plays": c} for a, c in artist_counts.most_common(7)]
-
-            album_counts = Counter(s.album for s in all_songs if s.album)
-            top_albums = []
-            for alb_name, cnt in album_counts.most_common(5):
-                sample_song = next((s for s in all_songs if s.album == alb_name), None)
-                top_albums.append({"name": alb_name, "artist": sample_song.artist if sample_song else "", "plays": cnt})
-
-            stats_data = {
-                "total_songs": len(all_songs),
-                "total_albums": len(album_counts),
-                "top_artists": top_artists,
-                "top_albums": top_albums,
-                "audio_device": self.player.get_current_audio_device() if self.player else "PipeWire",
-                "audio_quality": "FLAC Lossless (16/44.1k)",
-            }
-            self.push_screen(ListeningStatsModal(stats_data))
-        except Exception as e:
-            self._connection_trouble(e)
 
     # ── rating ────────────────────────────────────────────────────────
     def action_rate(self, n: int) -> None:
@@ -2531,52 +1843,8 @@ class TheIAPlayerApp(KitApp):
         self.push_screen(LyricsModal(song.title, song.artist, lines))
 
     # ── equalizer ─────────────────────────────────────────────────────
-    def action_show_equalizer(self) -> None:
-        if self.player is None:
-            return
-        eq_cfg = self._pcfg.get("equalizer", {
-            "enabled": False,
-            "preset": "flat",
-            "bands": [0.0] * 10
-        })
-        from theiaplayer.screens import EqualizerModal
-        self.push_screen(
-            EqualizerModal(
-                enabled=bool(eq_cfg.get("enabled", False)),
-                preset=str(eq_cfg.get("preset", "flat")),
-                gains=eq_cfg.get("bands", [0.0] * 10)
-            ),
-            self._equalizer_done
-        )
 
-    def _equalizer_done(self, result: dict | None) -> None:
-        if not result:
-            return
-        self._pcfg["equalizer"] = result
-        self._save_equalizer_settings(result)
 
-    def _save_equalizer_settings(self, result: dict) -> None:
-        path = self.dirs.config_file
-        if not path.exists():
-            return
-        try:
-            import tomlkit
-            doc = tomlkit.parse(path.read_text())
-            if "equalizer" not in doc:
-                doc["equalizer"] = tomlkit.table()
-            
-            doc["equalizer"]["enabled"] = result["enabled"]
-            doc["equalizer"]["preset"] = result["preset"]
-            
-            # Format bands array beautifully as a single line
-            bands_array = tomlkit.array()
-            for b in result["bands"]:
-                bands_array.append(float(b))
-            doc["equalizer"]["bands"] = bands_array
-            
-            path.write_text(tomlkit.dumps(doc))
-        except Exception:
-            pass
 
     # ── go to album / artist ──────────────────────────────────────────
     def action_go_to_album(self) -> None:
@@ -2694,20 +1962,6 @@ class TheIAPlayerApp(KitApp):
         else:
             self._end_failures = 0
 
-        if getattr(self, "_sleep_timer_mode", None) == "track":
-            self.player.stop()
-            self._sleep_timer_mode = None
-            self._sleep_timer_end = None
-            self.notify("💤 Temporizador: fin de canción alcanzado", timeout=4)
-            self._render_status()
-            now = self.query_one("#now", NowPlaying)
-            now.set_playing(False)
-            now.set_progress(0.0, 0.0)
-            self._render_queue()
-            if self.mpris is not None:
-                self.mpris.set_stopped()
-            return
-
         song = self.queue.advance(natural=not failed and not is_rapid_end)
         if song is not None:
             self._play_current()
@@ -2742,10 +1996,7 @@ class TheIAPlayerApp(KitApp):
                 row.append(f"  {song.artist}", style=f"bold {palette.text}")
             options.append(Option(row, id=f"q{i}"))
         self._fill("#queue-list", options)
-        ol = self.query_one("#queue-list", QueueList)
-        # Bind the song list to the queue widget so the hover tooltip
-        # can resolve the row index back to a full Song object.
-        ol.set_songs(self.queue.songs, current_index=self.queue.index)
+        ol = self.query_one("#queue-list", ClickList)
         if options and 0 <= self.queue.index < len(options):
             if ol.highlighted is None:
                 ol.highlighted = self.queue.index
@@ -3035,11 +2286,6 @@ class TheIAPlayerApp(KitApp):
         if self.screen is not self.screen_stack[0]:
             return  # modal open — don't yank state around underneath it
         self._load_playlists()
-        # No recargar de forma automática la vista activa del medio para evitar cambiarle la lista
-        # en curso al usuario de forma sorpresiva y perder su posición de scroll y foco.
-        # El refresco de las canciones ahora se realiza exclusivamente de forma explícita presionando 'R'.
-        # if not self.view.startswith(("artist:", "album:")):
-        #     self._load_view(self.view)
 
     def action_help(self) -> None:
         self.push_screen(HelpModal(HELP_SECTIONS, title="theia-player · keys"))
@@ -3060,12 +2306,7 @@ class TheIAPlayerApp(KitApp):
         else:
             widths[selector] = width
         self.dirs.save_state({"widths": widths})
-        if self.view == "home":
-            self._refresh_song_markers()
 
-    def on_resize(self, event) -> None:
-        if self.view == "home":
-            self._refresh_song_markers()
 
     def _connection_trouble(self, error: Exception) -> None:
         if isinstance(error, SubsonicError):
@@ -3084,8 +2325,6 @@ class TheIAPlayerApp(KitApp):
     async def action_quit(self) -> None:
         if self.mpris is not None:
             self.mpris.stop()
-        if self.discord is not None:
-            self.discord.stop()
         if self.player is not None:
             self._persist_queue()
             self.player.terminate()
@@ -3105,86 +2344,10 @@ class TheIAPlayerApp(KitApp):
         if self.mpris is not None:
             self.mpris.stop()
 
-    def on_app_blur(self, _) -> None:
-        """Hide all floating tooltips when the terminal window loses focus."""
-        try:
-            sidebar = self.query_one("#sidebar-list", SidebarList)
-            sidebar._cancel_hover_timer()
-            sidebar._last_hover_idx = None
-            if sidebar._hover_overlay is not None:
-                sidebar._hover_overlay.hide()
-        except Exception:
-            pass
-        try:
-            queue = self.query_one("#queue-list", QueueList)
-            queue._cancel_hover_timer()
-            queue._last_hover_idx = None
-            if queue._hover_overlay is not None:
-                queue._hover_overlay.hide()
-        except Exception:
-            pass
 
-    def _get_cached_audio_path(self, song: Song) -> Path:
-        return self._audio_cache_dir / f"{song.id}.{song.suffix or 'mp3'}"
 
-    def _cache_audio_async(self, song: Song) -> None:
-        url = self.client.stream_url(song.id) if self.client else ""
-        if url:
-            self._download_song_to_cache(song, url)
 
-    @work(group="cache_download")
-    async def _download_song_to_cache(self, song: Song, url: str) -> None:
-        if not hasattr(self, "_active_downloads"):
-            self._active_downloads = set()
-        if song.id in self._active_downloads:
-            return
-        self._active_downloads.add(song.id)
-        try:
-            dest = self._get_cached_audio_path(song)
-            if dest.exists():
-                return
-            import httpx
-            tmp_dest = dest.with_suffix(".tmp")
-            self._rotate_audio_cache_if_needed()
-            async with httpx.AsyncClient() as client:
-                async with client.stream("GET", url) as response:
-                    if response.status_code == 200:
-                        with open(tmp_dest, "wb") as f:
-                            async for chunk in response.aiter_bytes():
-                                f.write(chunk)
-                        if tmp_dest.exists():
-                            tmp_dest.rename(dest)
-        except Exception:
-            pass
-        finally:
-            self._active_downloads.discard(song.id)
 
-    def _rotate_audio_cache_if_needed(self) -> None:
-        try:
-            limit = float(self._pcfg.get("cache_size_gb", 2.0)) * 1024 * 1024 * 1024
-            dir_path = self._audio_cache_dir
-            if not dir_path.exists():
-                return
-            files = [
-                (f, f.stat())
-                for f in dir_path.iterdir()
-                if f.is_file() and not f.name.endswith(".tmp")
-            ]
-            total_size = sum(stat.st_size for _, stat in files)
-            if total_size <= limit:
-                return
-            files.sort(key=lambda x: x[1].st_atime)
-            target_size = limit * 0.8
-            for f, stat in files:
-                try:
-                    f.unlink()
-                    total_size -= stat.st_size
-                    if total_size <= target_size:
-                        break
-                except Exception:
-                    pass
-        except Exception:
-            pass
 
 def watchdog_thread() -> None:
     import time

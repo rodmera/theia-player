@@ -55,25 +55,9 @@ class AppDirs:
         except Exception:
             pass
 
-    def clear_cache(self) -> int:
-        count = 0
-        try:
-            for f in self.cache_dir.glob("*.json"):
-                f.unlink()
-                count += 1
-        except Exception:
-            pass
-        return count
-
     # ── config ────────────────────────────────────────────────────────
     def load_config(self) -> dict:
         try:
             return tomllib.loads(self.config_file.read_text())
         except Exception:
             return {}
-
-    def save_secret(self, key: str, value: str) -> None:
-        """Write a single-value secret config (chmod 600)."""
-        self.config_file.parent.mkdir(parents=True, exist_ok=True)
-        self.config_file.write_text(f'{key} = "{value}"\n')
-        self.config_file.chmod(0o600)

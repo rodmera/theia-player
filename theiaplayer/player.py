@@ -177,30 +177,6 @@ class Player:
         self._m.mute = not self._m.mute
         return bool(self._m.mute)
 
-    def get_audio_info(self) -> dict:
-        """Query mpv for active stream parameters and audio output driver."""
-        if not MPV_AVAILABLE or self._m is None:
-            return {}
-        try:
-            codec = str(getattr(self._m, "audio_codec", "") or "")
-            params = getattr(self._m, "audio_params", {}) or {}
-            bitrate = getattr(self._m, "audio_bitrate", None)
-            device = str(getattr(self._m, "audio_device", "") or "")
-            ao = getattr(self._m, "ao", "")
-            if isinstance(ao, list) and ao:
-                ao = ao[0].get("name", "")
-            return {
-                "codec": codec,
-                "samplerate": params.get("samplerate") if isinstance(params, dict) else None,
-                "format": params.get("format") if isinstance(params, dict) else None,
-                "channels": params.get("channels") if isinstance(params, dict) else None,
-                "bitrate": bitrate,
-                "device": device,
-                "ao": str(ao or getattr(self, "_ao", "pipewire")),
-            }
-        except Exception:
-            return {}
-
     def get_audio_devices(self) -> list[dict]:
         try:
             raw_devices = self._m.audio_device_list or []
@@ -245,28 +221,6 @@ class Player:
             return self._m.audio_device or "auto"
         except Exception:
             return "auto"
-
-    def set_equalizer(self, gains: list[float]) -> None:
-        """gains is a list of 10 float values for the 10 EQ bands (31Hz to 16kHz)."""
-        if not gains or all(g == 0.0 for g in gains):
-            try:
-                self._m.af = ""
-            except Exception:
-                pass
-            return
-        
-        freqs = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
-        filters = []
-        for i, g in enumerate(gains[:10]):
-            f = freqs[i]
-            # equalizer=f=<freq>:t=q:w=1.0:g=<gain>
-            filters.append(f"equalizer=f={f}:t=q:w=1.0:g={g}")
-        
-        af_string = f"lavfi=[{','.join(filters)}]"
-        try:
-            self._m.af = af_string
-        except Exception:
-            pass
 
     def terminate(self) -> None:
         self._closing = True  # observers go quiet before the core dies
@@ -317,9 +271,6 @@ class NullPlayer:
         return []
 
     def set_audio_device(self, name: str) -> None:
-        pass
-
-    def set_equalizer(self, gains: list[float]) -> None:
         pass
 
     def get_current_audio_device(self) -> str:

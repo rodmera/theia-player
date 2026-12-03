@@ -9,8 +9,16 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 
+class _DictModel:
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict):
+        return cls(**d)
+
 @dataclass
-class Artist:
+class Artist(_DictModel):
     id: str
     name: str
     album_count: int = 0
@@ -27,15 +35,9 @@ class Artist:
             starred=bool(d.get("starred")),
         )
 
-    def to_dict(self) -> dict:
-        return asdict(self)
-
-    @classmethod
-    def from_dict(cls, d: dict) -> "Artist":
-        return cls(**d)
 
 @dataclass
-class Album:
+class Album(_DictModel):
     id: str
     name: str
     artist: str = ""
@@ -62,15 +64,9 @@ class Album:
             release_type=d.get("releaseType", "album"),
         )
 
-    def to_dict(self) -> dict:
-        return asdict(self)
-
-    @classmethod
-    def from_dict(cls, d: dict) -> "Album":
-        return cls(**d)
 
 @dataclass
-class Song:
+class Song(_DictModel):
     id: str
     title: str
     artist: str = ""
@@ -113,15 +109,9 @@ class Song:
             stream_url=d.get("streamUrl"),
         )
 
-    def to_dict(self) -> dict:
-        return asdict(self)
-
-    @classmethod
-    def from_dict(cls, d: dict) -> "Song":
-        return cls(**d)
 
 @dataclass
-class Playlist:
+class Playlist(_DictModel):
     id: str
     name: str
     song_count: int = 0
@@ -138,12 +128,6 @@ class Playlist:
             owner=d.get("owner", ""),
         )
 
-    def to_dict(self) -> dict:
-        return asdict(self)
-
-    @classmethod
-    def from_dict(cls, d: dict) -> "Playlist":
-        return cls(**d)
 
 @dataclass
 class SearchResults:

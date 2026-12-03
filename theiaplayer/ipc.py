@@ -155,7 +155,7 @@ class IpcServer:
                     target = int(val_str)
                     if app.player:
                         app.player.set_volume(target)
-                        app._persist_volume(target)
+                        app.dirs.save_state({"volume": target})
             vol = app.player.volume if app.player else 0
             return {"status": "ok", "volume": vol}
         elif cmd == "status":

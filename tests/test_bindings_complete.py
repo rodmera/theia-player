@@ -40,18 +40,10 @@ _ALIASES: dict[str, str] = {
     "shuffle":              "toggle_shuffle",
     "repeat":               "cycle_repeat",
     "lyrics":               "show_lyrics",
-    "equalizer":            "show_equalizer",
     "notifications_toggle": "toggle_notifications",
     "theme_cycle":          "cycle_kit_theme",
     "theme_pick":           "change_theme",
     "pin_toggle":           "toggle_pin",
-    "signal_path":          "show_signal_path",
-    "focus_filter":         "show_focus_filter",
-    "moods":                "show_moods",
-    "album_versions":       "show_album_versions",
-    "sleep_timer":          "show_sleep_timer",
-    "visualizer_style":     "cycle_visualizer_style",
-    "listening_stats":      "show_listening_stats",
     "go_back":              "go_back",
 }
 
