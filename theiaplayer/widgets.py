@@ -17,6 +17,7 @@ from ricekit import icons, palette
 from ricekit.widgets import NavList
 
 from theiaplayer import anim
+from theiaplayer.models import Song
 from theiaplayer.playqueue import Repeat
 
 SHUFFLE_ICON = "\uf074"  # nf-fa-random

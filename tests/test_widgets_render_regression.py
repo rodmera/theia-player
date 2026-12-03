@@ -45,3 +45,21 @@ async def test_nowplaying_renders_a_playing_track():
 def test_widgets_module_imports_the_math_helpers_it_uses():
     """`_line_bottom` usa `math.sin` para el pulso: el import no puede faltar."""
     assert hasattr(widgets_mod, "math"), "widgets.py debe importar `math` (usado por el pulso de la barra)"
+
+
+def test_no_undefined_names_in_theiaplayer_package():
+    """Ningún módulo de `theiaplayer/` puede tener nombres indefinidos (pyflakes)."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    res = subprocess.run(
+        [sys.executable, "-m", "pyflakes", "theiaplayer"],
+        cwd=str(root),
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    undef = [l for l in (res.stdout + res.stderr).splitlines() if "undefined name" in l]
+    assert not undef, f"Nombres indefinidos en theiaplayer/: {undef}"

@@ -13,12 +13,11 @@ progress pulse, marquee, spinners); each tick repaints only a few cells.
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import random
 import subprocess
 import time
-from pathlib import Path
+from typing import Any
 
 from rich.text import Text
 from textual import on, work
@@ -472,8 +471,14 @@ class TheIAPlayerApp(KitApp):
             elif panel.border_subtitle and "refreshing" in panel.border_subtitle:
                 count = self.query_one("#tracks-list", NavList).option_count
                 panel.border_subtitle = str(count) if count else None
-        except Exception:
+        except LookupError:
             return  # shutdown race: the timer can fire while widgets unmount
+        except Exception as exc:
+            if not getattr(self, "_hb_err_logged", False):
+                self._hb_err_logged = True
+                import sys
+                print(f"[theia-player] heartbeat error: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return
 
     # ── sidebar ───────────────────────────────────────────────────────
     def _render_sidebar(self) -> None:
@@ -1273,7 +1278,6 @@ class TheIAPlayerApp(KitApp):
             self.player.play(self.client.stream_url(song.id), start=resume_at)
 
         # Track playback start timestamp for rapid failure detection
-        import time
         self._last_play_time = time.time()
 
         # Re-assert target audio device from state so stream stays locked to user's selected device
@@ -1935,8 +1939,6 @@ class TheIAPlayerApp(KitApp):
     def _on_track_end(self, failed: bool) -> None:
         if not self.is_running:
             return
-            
-        import time
         now_ts = time.time()
         last_play = getattr(self, "_last_play_time", 0.0)
         is_rapid_end = (now_ts - last_play) < 1.5
@@ -2350,8 +2352,6 @@ class TheIAPlayerApp(KitApp):
 
 
 def watchdog_thread() -> None:
-    import time
-    import os
     import sys
     import traceback
     
@@ -2376,7 +2376,6 @@ def watchdog_thread() -> None:
         os._exit(1)
 
 def main() -> None:
-    import os
     import sys
     import threading
     import traceback
