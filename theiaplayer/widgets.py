@@ -8,6 +8,8 @@ switch restyles every animation live.
 
 from __future__ import annotations
 
+import math
+
 from rich.text import Text
 from textual.widgets import Static
 
