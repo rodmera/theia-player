@@ -111,7 +111,8 @@ uv tool install git+https://github.com/rodmera/theia-player
 Si deseas empaquetar el reproductor en un **único archivo binario ejecutable de Unix autocontenido** (como `fzf` o `ripgrep`), de modo que puedas compartirlo y correrlo en cualquier máquina destino sin depender de que tenga instalado Python o dependencias, ejecuta:
 
 ```sh
-.venv/bin/python tools/package_mac.py
+.venv/bin/pip install pyinstaller
+.venv/bin/pyinstaller --onefile --name theia-player --clean --collect-data textual --collect-submodules theiaplayer --collect-submodules ricekit theiaplayer/__main__.py
 ```
 *Generará el ejecutable binario en `dist/theia-player` listo para distribuir.*
 
