@@ -1979,32 +1979,32 @@ class TheIAPlayerApp(KitApp):
     # ── queue ─────────────────────────────────────────────────────────
     def _render_queue(self) -> None:
         panel = self.query_one("#queue-panel")
+        ol = self.query_one("#queue-list", ClickList)
+        had_focus = ol.has_focus
+        num_w = max(2, len(str(len(self.queue.songs))))
         options = []
         for i, song in enumerate(self.queue.songs):
             row = Text(no_wrap=True, overflow="ellipsis")
             if i < self.queue.index:
                 # already played: dim it way down, scroll up to revisit
-                row.append(f"{i + 1:>2d} ", style=palette.dim)
-                row.append(song.title, style=f"bold {palette.sub}")
-                row.append(f"  {song.artist}", style=palette.text)
+                row.append(f"{i + 1:>{num_w}d} ", style=palette.dim)
+                row.append(song.title, style=palette.dim)
+                row.append(f"  {song.artist}", style=palette.dim)
             elif i == self.queue.index:
                 glyph = PLAY_GLYPH if (self.player and self.player.active and not self.player.paused) else PAUSE_GLYPH
                 row.append(f"{glyph} ", style=f"bold {palette.green}")
                 row.append(song.title, style=f"bold {palette.peach}")
                 row.append(f"  {song.artist}", style=f"bold {palette.text}")
             else:
-                row.append(f"{i + 1:>2d} ", style=f"bold {palette.text}")
+                row.append(f"{i + 1:>{num_w}d} ", style=f"bold {palette.text}")
                 row.append(song.title, style=f"bold {palette.peach}")
-                row.append(f"  {song.artist}", style=f"bold {palette.text}")
+                row.append(f"  {song.artist}", style=palette.text)
             options.append(Option(row, id=f"q{i}"))
         self._fill("#queue-list", options)
-        ol = self.query_one("#queue-list", ClickList)
         if options and 0 <= self.queue.index < len(options):
-            if ol.highlighted is None:
+            track_changed = self.queue.index != self._queue_scrolled_to
+            if not had_focus or track_changed:
                 ol.highlighted = self.queue.index
-            # pin the current track to the top so the panel reads "up next";
-            # only when the track changes, so manual scrollback isn't fought
-            if self.queue.index != self._queue_scrolled_to:
                 self._queue_scrolled_to = self.queue.index
                 index = self.queue.index
                 self.call_after_refresh(
@@ -2013,7 +2013,7 @@ class TheIAPlayerApp(KitApp):
         upcoming = self.queue.songs[self.queue.index + 1 :] if self.queue.index >= 0 else self.queue.songs
         remaining = sum(s.duration for s in upcoming)
         panel.border_subtitle = (
-            f"{len(upcoming)}♪ up next · {anim.fmt_time(remaining)}" if self.queue.songs else None
+            f"{len(upcoming)} up next · {anim.fmt_time(remaining)}" if self.queue.songs else None
         )
 
     def action_enqueue(self, play_next: bool) -> None:
