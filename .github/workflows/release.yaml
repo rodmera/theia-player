@@ -53,8 +53,16 @@ jobs:
 
       - name: Compile Standalone Binary with PyInstaller
         run: |
-          # Runs our custom optimized packaging script
-          .venv/bin/python tools/package_mac.py
+          .venv/bin/pip install pyinstaller
+          .venv/bin/pyinstaller \
+            --onefile \
+            --name theia-player \
+            --clean \
+            --collect-data textual \
+            --collect-submodules theiaplayer \
+            --collect-submodules ricekit \
+            theiaplayer/__main__.py
+          test -f dist/theia-player
 
       - name: Rename Output Binary for Platform Clarity
         run: |
