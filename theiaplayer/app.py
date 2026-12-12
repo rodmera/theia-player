@@ -40,6 +40,7 @@ from theiaplayer.screens import InputModal, LyricsModal, OnboardingScreen, Searc
 from theiaplayer.widgets import ClickList, Logo, NowPlaying, PAUSE_GLYPH, PLAY_GLYPH
 
 VIEWS = [
+    ("home", "home"),
     ("all-songs", "all tracks"),
     ("newest", "recently added"),
     ("recent", "recently played"),
