@@ -91,6 +91,10 @@ def test_fetch_home_uses_current_song_album():
     assert out == tracks
     app.client.get_album_songs.assert_awaited_once_with("alb-actual")
     app.client.get_album_list.assert_not_awaited()
+    # El contexto del álbum debe quedar disponible para el panel home
+    info = getattr(app, "_current_spotlight_info", None)
+    assert info and info["album"] == "Alb" and info["artist"] == "Art"
+    assert info["songs"] == 1
 
 
 def test_fetch_home_album_of_day_when_nothing_playing():
@@ -104,6 +108,32 @@ def test_fetch_home_album_of_day_when_nothing_playing():
     app.client.get_album_list.assert_awaited_once_with("recent", size=30)
     called_with = app.client.get_album_songs.await_args.args[0]
     assert called_with in ("a1", "a2")
+    info = getattr(app, "_current_spotlight_info", None)
+    assert info and info["album"] and info["songs"] == 1
+
+
+def test_home_renders_album_context_not_track_list():
+    """Home muestra el contexto del álbum, NO el listado de temas."""
+    app = TheIAPlayerApp.__new__(TheIAPlayerApp)
+    app.view = "home"
+    app._songs = [_song(title="Tema oculto")]
+    app._current_spotlight_info = {
+        "album": "Álbum Prueba", "artist": "Artista Prueba",
+        "year": 1994, "genre": "Indie", "songs": 12,
+    }
+    opts = app._get_tracks_options()
+    texts = [str(o.prompt) for o in opts]
+    joined = "\n".join(texts)
+    assert "Álbum Prueba" in joined and "Artista Prueba" in joined
+    assert "1994" in joined and "Indie" in joined
+    assert "Tema oculto" not in joined  # sin listado de temas
+
+
+def test_home_without_context_renders_nothing():
+    app = TheIAPlayerApp.__new__(TheIAPlayerApp)
+    app.view = "home"
+    app._songs = [_song()]
+    assert app._get_tracks_options() == []
 
 
 def test_fetch_home_empty_library_returns_empty():

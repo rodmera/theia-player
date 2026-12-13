@@ -859,19 +859,23 @@ class TheIAPlayerApp(KitApp):
             # pipeline de trivia/Gemini, que la poda retiró a propósito.
             current_song = self.queue.current
             album_id = current_song.album_id if (current_song and current_song.album_id) else None
+            album_obj = None
             if not album_id:
                 # Sin reproducción: álbum del día, selección determinista por fecha
                 album_list = await self.client.get_album_list("recent", size=30)
                 if not album_list:
                     return []
-                album_id = random.Random(time.strftime("%Y-%m-%d")).choice(album_list).id
+                album_obj = random.Random(time.strftime("%Y-%m-%d")).choice(album_list)
+                album_id = album_obj.id
             self._current_spotlight_album_id = album_id
             cached_album = self.dirs.read_cache(f"home-album-{album_id}")
             if cached_album and cached_album.get("songs"):
-                return [Song.from_dict(s) for s in cached_album["songs"]]
-            songs = await self.client.get_album_songs(album_id)
-            if songs:
-                self.dirs.write_cache(f"home-album-{album_id}", {"songs": [s.to_dict() for s in songs]})
+                songs = [Song.from_dict(s) for s in cached_album["songs"]]
+            else:
+                songs = await self.client.get_album_songs(album_id)
+                if songs:
+                    self.dirs.write_cache(f"home-album-{album_id}", {"songs": [s.to_dict() for s in songs]})
+            self._current_spotlight_info = self._home_spotlight_info(songs, album_obj)
             return songs
         elif view_id == "all-songs":
             return await self.client.get_all_songs()
@@ -954,11 +958,40 @@ class TheIAPlayerApp(KitApp):
     def _get_tracks_options(self) -> list[Option]:
         if self.view in ALBUM_VIEW_LABELS:
             return self._get_album_options()
+        if self.view == "home":
+            return self._home_context_options()
         options = []
         for s in self._songs:
             options.append(self._song_row(s))
             
         return options
+
+    def _home_spotlight_info(self, songs: list[Song], album: "Album | None") -> dict:
+        """Contexto del álbum para el panel home (sin el pipeline de trivia retirado)."""
+        src = songs[0] if songs else album
+        if src is None:
+            return {}
+        if isinstance(src, Song):
+            return {"album": src.album, "artist": src.artist, "year": src.year, "genre": src.genre, "songs": len(songs)}
+        return {"album": src.name, "artist": src.artist, "year": src.year, "genre": "", "songs": len(songs)}
+
+    def _home_context_options(self) -> list[Option]:
+        info = getattr(self, "_current_spotlight_info", None)
+        if not info:
+            return []
+
+        def row(text: str, style: str) -> Option:
+            return Option(Text(f"  {text}", style=style), disabled=True)
+
+        year = info.get("year") or "N/A"
+        genre = info.get("genre") or "N/A"
+        return [
+            row(f"💿 Álbum:   {info.get('album') or 'N/A'}", f"bold {palette.text}"),
+            row(f"👤 Artista: {info.get('artist') or 'N/A'}", f"bold {palette.text}"),
+            row(f"📅 Año:     {year}", palette.sub),
+            row(f"🎸 Género:  {genre}", palette.sub),
+            row(f"🎵 Temas:   {info.get('songs', 0)}", palette.sub),
+        ]
 
     def _show_songs(self, songs: list[Song], title: str) -> None:
         self._songs = self._apply_filters(songs)
