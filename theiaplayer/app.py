@@ -972,9 +972,6 @@ class TheIAPlayerApp(KitApp):
             if target_album_id:
                 self._current_spotlight_album_id = target_album_id
                 cache_key = f"home-album-{target_album_id}"
-                spot_cached = self._read_spotlight(target_album_id)
-                if spot_cached:
-                    self._current_spotlight_text = spot_cached.get("trivia", "")
 
                 # Render immediately with cached album songs or current song in queue (0ms)
                 cached = self.dirs.read_cache(cache_key)
@@ -1295,9 +1292,6 @@ class TheIAPlayerApp(KitApp):
         if song.album_id and song.album_id != getattr(self, "_current_spotlight_album_id", None):
             if self.view == "home":
                 self._current_spotlight_album_id = song.album_id
-                spot_cached = self._read_spotlight(song.album_id)
-                if spot_cached:
-                    self._current_spotlight_text = spot_cached.get("trivia", "")
 
                 cached_album = self.dirs.read_cache(f"home-album-{song.album_id}")
                 if cached_album and cached_album.get("songs"):
