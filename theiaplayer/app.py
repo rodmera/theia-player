@@ -13,9 +13,12 @@ progress pulse, marquee, spinners); each tick repaints only a few cells.
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 import os
 import random
 import subprocess
+import textwrap
 import time
 from typing import Any
 
@@ -121,6 +124,140 @@ HELP_SECTIONS = [
 ]
 
 APP_STARTED: bool = False
+
+_LOG = logging.getLogger(__name__)
+_CACHED_GEMINI_KEY: str | None = None
+_GEMINI_KEY_CHECKED: bool = False
+_SPOTLIGHT_FAIL_COOLDOWN_S: float = 300.0
+_SPOTLIGHT_FIELDS = ("album", "artist", "year", "label", "genre", "producer", "composers", "key_musicians", "trivia", "booklet_notes")
+
+
+def _parse_env_key_value(raw_val: str) -> str:
+    val = raw_val.strip()
+    if val and val[0] in ("'", '"'):
+        quote = val[0]
+        end = val.find(quote, 1)
+        val = val[1:end] if end != -1 else val[1:]
+    else:
+        val = val.split("#", 1)[0].strip()
+    if not val or val.startswith("$"):
+        return ""
+    return val
+
+
+def get_gemini_api_key() -> str | None:
+    """Resolve GEMINI_API_KEY from environment or common .env files (with negative cache)."""
+    global _CACHED_GEMINI_KEY, _GEMINI_KEY_CHECKED
+    if _GEMINI_KEY_CHECKED:
+        return _CACHED_GEMINI_KEY
+
+    api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    if api_key:
+        _CACHED_GEMINI_KEY = api_key
+        _GEMINI_KEY_CHECKED = True
+        return api_key
+
+    for env_file in (
+        os.path.expanduser("~/.openclaw/.env"),
+        os.path.expanduser("~/.openclaw/workspace/.env"),
+        os.path.expanduser("~/.config/theia-player/.env"),
+        os.path.expanduser("~/.bashrc"),
+        os.path.expanduser("~/.zshrc"),
+    ):
+        if not os.path.exists(env_file):
+            continue
+        try:
+            with open(env_file, "r", encoding="utf-8", errors="ignore") as ef:
+                for line in ef:
+                    line = line.strip()
+                    if line.startswith("export "):
+                        line = line[7:].strip()
+                    for key_name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+                        if line.startswith(f"{key_name}="):
+                            val = _parse_env_key_value(line.split("=", 1)[1])
+                            if val:
+                                _CACHED_GEMINI_KEY = val
+                                _GEMINI_KEY_CHECKED = True
+                                return val
+        except OSError as exc:
+            _LOG.debug("[spotlight] no se pudo leer %s: %s", env_file, exc)
+    _GEMINI_KEY_CHECKED = True
+    return None
+
+
+def _normalize_spotlight_data(raw: Any) -> dict[str, str] | None:
+    """Validate and coerce spotlight payload fields to safe strings."""
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, str] = {}
+    for key in _SPOTLIGHT_FIELDS:
+        val = raw.get(key)
+        if val is None:
+            continue
+        if isinstance(val, list):
+            sep = " " if key in ("trivia", "booklet_notes") else ", "
+            out[key] = sep.join(str(item).strip() for item in val if item is not None and str(item).strip())
+        else:
+            out[key] = str(val).strip()
+    return out
+
+
+def _run_gemini_spotlight_query(album_name: str, artist_name: str) -> dict | None:
+    """Fetch album credits and trivia JSON from Gemini for the Home Spotlight."""
+    api_key = get_gemini_api_key()
+    if not api_key:
+        return None
+    try:
+        from google import genai
+        from google.genai import types as genai_types
+
+        # Gemini exige timeout/deadline >= 10s; usamos 20s para no colgar hilos del executor.
+        client = genai.Client(api_key=api_key, http_options=genai_types.HttpOptions(timeout=20_000))
+        prompt = (
+            f"Devuelve exclusivamente un objeto JSON plano con la siguiente estructura exacta, sin Markdown ni bloques de código, "
+            f"sobre el álbum '{album_name}' del artista '{artist_name}':\n"
+            f"{{\n"
+            f"  \"album\": \"Nombre del álbum\",\n"
+            f"  \"artist\": \"Nombre del artista\",\n"
+            f"  \"year\": \"Año de lanzamiento (ej. 1983)\",\n"
+            f"  \"label\": \"Sello discográfico (ej. Sire Records)\",\n"
+            f"  \"genre\": \"Géneros musicales (ej. New Wave / Synth-Pop)\",\n"
+            f"  \"producer\": \"Productor o ingenieros de mezcla (ej. George Martin)\",\n"
+            f"  \"composers\": \"Compositores principales (ej. Lennon / McCartney)\",\n"
+            f"  \"key_musicians\": \"Músicos destacados e instrumentos (ej. Ringo Starr (batería))\",\n"
+            f"  \"trivia\": \"Dato curioso, anécdota de grabación o trivia interesante en un solo párrafo largo y fascinante (en español neutro) de no más de 3-4 líneas.\",\n"
+            f"  \"booklet_notes\": \"Notas extendidas estilo cuadernillo digital (Liner Notes), incluyendo detalles musicales pista por pista o contexto histórico en 2-3 párrafos detallados.\"\n"
+            f"}}\n"
+            f"Sé sumamente preciso y verídico históricamente en los datos."
+        )
+        try:
+            response = client.models.generate_content(model="gemini-3.5-flash", contents=prompt)
+        finally:
+            close_fn = getattr(client, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception as close_exc:
+                    _LOG.debug("[spotlight] error cerrando cliente Gemini: %s", close_exc)
+        if not response or not response.text:
+            return None
+        cleaned_text = response.text.strip()
+        if cleaned_text.startswith("```"):
+            lines_text = cleaned_text.splitlines()
+            if lines_text and lines_text[0].startswith("```"):
+                lines_text = lines_text[1:]
+            if lines_text and lines_text[-1].startswith("```"):
+                lines_text = lines_text[:-1]
+            cleaned_text = "\n".join(lines_text).strip()
+        data = _normalize_spotlight_data(json.loads(cleaned_text))
+        if not data:
+            return None
+        data["status"] = "cached"
+        return data
+    except Exception as exc:
+        _LOG.debug("[spotlight] error consultando Gemini para '%s': %s", album_name, exc)
+        return None
+
 
 class TheIAPlayerApp(KitApp):
     TITLE = "theia-player"
@@ -234,7 +371,41 @@ class TheIAPlayerApp(KitApp):
         self._current_artist_songs: list[Song] = []
         self._current_artist_name: str = ""
         self._collapsed_folders: set[str] = set()
+        self._spotlight_memory_cache: dict[str, dict] = {}
+        self._spotlight_in_flight: set[str] = set()
         self._ipc_server = None
+
+    def _read_spotlight(self, album_id: str | None) -> dict | None:
+        """Read spotlight data with L1 in-memory cache (LRU cap 32) and L2 disk cache."""
+        if not album_id:
+            return None
+        mem_cache = getattr(self, "_spotlight_memory_cache", None)
+        if mem_cache is not None and album_id in mem_cache:
+            val = mem_cache.pop(album_id)
+            mem_cache[album_id] = val
+            return val
+        cached = self.dirs.read_cache(f"spotlight-{album_id}") if hasattr(self, "dirs") else None
+        if isinstance(cached, dict):
+            if mem_cache is not None:
+                while len(mem_cache) >= 32:
+                    mem_cache.pop(next(iter(mem_cache)))
+                mem_cache[album_id] = cached
+            return cached
+        return None
+
+    def _write_spotlight(self, album_id: str | None, data: dict | None) -> None:
+        """Write spotlight data to L1 in-memory cache (LRU cap 32) and L2 disk cache."""
+        if not album_id or not data:
+            return
+        mem_cache = getattr(self, "_spotlight_memory_cache", None)
+        if mem_cache is not None:
+            if album_id in mem_cache:
+                mem_cache.pop(album_id)
+            while len(mem_cache) >= 32:
+                mem_cache.pop(next(iter(mem_cache)))
+            mem_cache[album_id] = data
+        if hasattr(self, "dirs"):
+            self.dirs.write_cache(f"spotlight-{album_id}", data)
 
 
 
@@ -852,31 +1023,51 @@ class TheIAPlayerApp(KitApp):
             self._play_view_from_top(real_id)
 
     # ── loading songs into the tracks pane ────────────────────────────
+    async def _fetch_home_songs(self) -> list[Song]:
+        """Resolve spotlight album, load tracklist, seed cache and trigger async Gemini credits."""
+        current_song = self.queue.current
+        album_id = current_song.album_id if (current_song and current_song.album_id) else None
+        album_name = current_song.album if (current_song and current_song.album) else None
+        artist_name = current_song.artist if (current_song and current_song.artist) else None
+
+        if not album_id:
+            album_list = await self.client.get_album_list("recent", size=30)
+            if not album_list:
+                return []
+            selected = random.Random(time.strftime("%Y-%m-%d")).choice(album_list)
+            album_id, album_name, artist_name = selected.id, selected.name, selected.artist
+
+        cached_album = self.dirs.read_cache(f"home-album-{album_id}")
+        if cached_album and cached_album.get("songs"):
+            songs = [Song.from_dict(s) for s in cached_album["songs"]]
+        else:
+            songs = await self.client.get_album_songs(album_id)
+            if songs:
+                self.dirs.write_cache(f"home-album-{album_id}", {"songs": [s.to_dict() for s in songs]})
+
+        self._current_spotlight_album_id = album_id
+        cached = self._read_spotlight(album_id)
+        if not cached:
+            first_song = songs[0] if songs else None
+            cached = {
+                "album": album_name or (first_song.album if first_song else "N/A"),
+                "artist": artist_name or (first_song.artist if first_song else "N/A"),
+                "year": str(first_song.year) if (first_song and first_song.year) else "N/A",
+                "label": "N/A",
+                "genre": first_song.genre if (first_song and first_song.genre) else "N/A",
+                "trivia": "",
+                "status": "pending",
+            }
+            self._write_spotlight(album_id, cached)
+
+        self._current_spotlight_text = str(cached.get("trivia") or "")
+        if self._should_fetch_spotlight(cached) and get_gemini_api_key():
+            self._fetch_spotlight_trivia_async(album_id, album_name or cached.get("album", "N/A"), artist_name or cached.get("artist", "N/A"))
+        return songs
+
     async def _fetch_songs_for_view(self, view_id: str) -> list[Song]:
         if view_id == "home":
-            # Rama home restaurada tras la poda 624a4b8, que la eliminó y
-            # dejaba el panel de inicio vacío (fetch devolvía []). Sin el
-            # pipeline de trivia/Gemini, que la poda retiró a propósito.
-            current_song = self.queue.current
-            album_id = current_song.album_id if (current_song and current_song.album_id) else None
-            album_obj = None
-            if not album_id:
-                # Sin reproducción: álbum del día, selección determinista por fecha
-                album_list = await self.client.get_album_list("recent", size=30)
-                if not album_list:
-                    return []
-                album_obj = random.Random(time.strftime("%Y-%m-%d")).choice(album_list)
-                album_id = album_obj.id
-            self._current_spotlight_album_id = album_id
-            cached_album = self.dirs.read_cache(f"home-album-{album_id}")
-            if cached_album and cached_album.get("songs"):
-                songs = [Song.from_dict(s) for s in cached_album["songs"]]
-            else:
-                songs = await self.client.get_album_songs(album_id)
-                if songs:
-                    self.dirs.write_cache(f"home-album-{album_id}", {"songs": [s.to_dict() for s in songs]})
-            self._current_spotlight_info = self._home_spotlight_info(songs, album_obj)
-            return songs
+            return await self._fetch_home_songs()
         elif view_id == "all-songs":
             return await self.client.get_all_songs()
         elif view_id == "shuffle-all":
@@ -913,6 +1104,107 @@ class TheIAPlayerApp(KitApp):
             aid = view_id.split(":", 1)[1]
             return await self.client.get_album_songs(aid)
         return []
+
+    def _should_fetch_spotlight(self, cached: dict | None) -> bool:
+        """Decide if spotlight needs Gemini fetch, respecting cached status and failure cooldown."""
+        if not cached:
+            return True
+        status = cached.get("status")
+        if status == "cached":
+            return False
+        if status == "failed":
+            failed_at = float(cached.get("failed_at") or 0.0)
+            return (time.time() - failed_at) >= _SPOTLIGHT_FAIL_COOLDOWN_S
+        has_trivia = bool(cached.get("trivia"))
+        has_credits = any(cached.get(k) and cached.get(k) != "N/A" for k in ("producer", "composers", "key_musicians"))
+        return not has_trivia or not has_credits
+
+    def _mark_spotlight_failed(self, album_id: str, existing: dict | None, error: str | None = None) -> None:
+        record = dict(existing) if isinstance(existing, dict) else {}
+        record["status"] = "failed"
+        record["failed_at"] = time.time()
+        if error:
+            record["error"] = error
+        self._write_spotlight(album_id, record)
+
+    def _get_spotlight_in_flight(self) -> set[str]:
+        in_flight = getattr(self, "_spotlight_in_flight", None)
+        if in_flight is None:
+            in_flight = set()
+            self._spotlight_in_flight = in_flight
+        return in_flight
+
+    @work(exclusive=True, group="spotlight_gen")
+    async def _fetch_spotlight_trivia_async(self, album_id: str, album_name: str, artist_name: str) -> None:
+        in_flight = self._get_spotlight_in_flight()
+        if album_id in in_flight:
+            return
+        in_flight.add(album_id)
+        existing = self._read_spotlight(album_id)
+        try:
+            loop = asyncio.get_running_loop()
+            data = await loop.run_in_executor(None, _run_gemini_spotlight_query, album_name, artist_name)
+            if data:
+                base = existing or {}
+                for k in ("album", "artist", "year", "label", "genre", "producer", "composers", "key_musicians"):
+                    if not data.get(k) or data.get(k) == "N/A":
+                        data[k] = base.get(k, "N/A")
+                data["status"] = "cached"
+                self._write_spotlight(album_id, data)
+                if getattr(self, "_current_spotlight_album_id", None) == album_id:
+                    self._current_spotlight_text = str(data.get("trivia") or "")
+                    if self.view == "home":
+                        self._render_home_spotlight()
+            else:
+                self._mark_spotlight_failed(album_id, existing)
+        except Exception as exc:
+            _LOG.debug("[spotlight] fetch falló para %s: %s", album_id, exc)
+            self._mark_spotlight_failed(album_id, existing, str(exc))
+        finally:
+            in_flight.discard(album_id)
+
+    def _render_home_spotlight(self) -> None:
+        self._show_songs(self._songs, "home · spotlight")
+
+    def _prefetch_upcoming_spotlights(self) -> None:
+        """Prefetch Spotlight context for upcoming albums in the queue."""
+        if not hasattr(self, "queue") or not self.queue or not self.queue.songs:
+            return
+        if not get_gemini_api_key():
+            return
+        in_flight = self._get_spotlight_in_flight()
+        curr_idx = getattr(self.queue, "index", 0)
+        seen = {self.queue.current.album_id} if (self.queue.current and self.queue.current.album_id) else set()
+        for song in self.queue.songs[curr_idx + 1 : curr_idx + 6]:
+            if song.album_id and song.album_id not in seen and song.album_id not in in_flight:
+                seen.add(song.album_id)
+                cached = self._read_spotlight(song.album_id)
+                if self._should_fetch_spotlight(cached):
+                    self._prefetch_single_spotlight_async(song.album_id, song.album or "N/A", song.artist or "N/A")
+
+    @work(group="spotlight_prefetch")
+    async def _prefetch_single_spotlight_async(self, album_id: str, album_name: str, artist_name: str) -> None:
+        in_flight = self._get_spotlight_in_flight()
+        if album_id in in_flight:
+            return
+        in_flight.add(album_id)
+        existing = self._read_spotlight(album_id)
+        try:
+            loop = asyncio.get_running_loop()
+            data = await loop.run_in_executor(None, _run_gemini_spotlight_query, album_name, artist_name)
+            if data:
+                self._write_spotlight(album_id, data)
+                if getattr(self, "_current_spotlight_album_id", None) == album_id:
+                    self._current_spotlight_text = str(data.get("trivia") or "")
+                    if self.view == "home":
+                        self._render_home_spotlight()
+            else:
+                self._mark_spotlight_failed(album_id, existing)
+        except Exception as exc:
+            _LOG.debug("[spotlight] prefetch falló para %s: %s", album_id, exc)
+            self._mark_spotlight_failed(album_id, existing, str(exc))
+        finally:
+            in_flight.discard(album_id)
 
 
 
@@ -955,43 +1247,80 @@ class TheIAPlayerApp(KitApp):
             self._pcfg.get("filters", playerconfig.DEFAULT_FILTERS),
         )
 
+    def _spotlight_panel_width(self) -> int:
+        try:
+            panel = self.query_one("#tracks-panel")
+            if panel and panel.size.width > 12:
+                return max(35, panel.size.width - 8)
+        except Exception:
+            return 72
+        return 72
+
+    def _home_spotlight_options(self) -> list[Option]:
+        """Build the pre-poda Album Spotlight header (credits + trivia) for the home view."""
+        album_id = getattr(self, "_current_spotlight_album_id", None)
+        if not album_id:
+            return []
+        cached = self._read_spotlight(album_id)
+        has_metadata = isinstance(cached, dict) and any(
+            cached.get(k) for k in ("album", "artist", "trivia", "text")
+        )
+        spotlight_text = getattr(self, "_current_spotlight_text", "")
+        if not has_metadata and not spotlight_text:
+            return []
+
+        def _fmt(val: Any, fallback: str = "") -> str:
+            if val is None:
+                return fallback
+            if isinstance(val, list):
+                joined = ", ".join(str(x).strip() for x in val if x is not None and str(x).strip())
+                return joined or fallback
+            text = str(val).strip()
+            return text or fallback
+
+        target_width = self._spotlight_panel_width()
+        options: list[Option] = [
+            Option(Text(""), disabled=True),
+            Option(Text("  📌 ALBUM SPOTLIGHT", style=f"bold {palette.lav}"), disabled=True),
+            Option(Text(""), disabled=True),
+        ]
+        if has_metadata:
+            fields = [
+                ("💿 Álbum:  ", _fmt(cached.get("album"), "N/A"), f"bold {palette.text}", True),
+                ("👤 Artista:", _fmt(cached.get("artist"), "N/A"), f"bold {palette.text}", True),
+                ("📅 Año:    ", _fmt(cached.get("year"), "N/A"), palette.sub, True),
+                ("🏷️ Sello:  ", _fmt(cached.get("label"), "N/A"), palette.sub, True),
+                ("🎸 Género: ", _fmt(cached.get("genre"), "N/A"), palette.sub, True),
+                ("🎛️ Mezcla: ", _fmt(cached.get("producer")), f"bold {palette.text}", False),
+                ("✍️ Autor:  ", _fmt(cached.get("composers")), f"bold {palette.text}", False),
+                ("🎷 Músicos:", _fmt(cached.get("key_musicians")), f"bold {palette.text}", False),
+            ]
+            for label, val, style, always in fields:
+                if always or (val and val != "N/A"):
+                    options.append(Option(Text(f"  {label} {val}", style=style), disabled=True))
+            trivia_raw = cached.get("trivia") or cached.get("text") or spotlight_text or ""
+            trivia = " ".join(str(x) for x in trivia_raw) if isinstance(trivia_raw, list) else str(trivia_raw)
+            if trivia:
+                options.append(Option(Text(""), disabled=True))
+                for line in textwrap.wrap(trivia, width=target_width):
+                    options.append(Option(Text(f"  {line}", style=palette.text), disabled=True))
+        elif spotlight_text:
+            options.append(Option(Text(""), disabled=True))
+            for line in textwrap.wrap(str(spotlight_text), width=target_width):
+                options.append(Option(Text(f"  {line}", style=palette.dim), disabled=True))
+
+        options.append(Option(Text(""), disabled=True))
+        options.append(Option(Text("  " + "─" * min(target_width, 140), style=palette.faint), disabled=True))
+        options.append(Option(Text(""), disabled=True))
+        return options
+
     def _get_tracks_options(self) -> list[Option]:
         if self.view in ALBUM_VIEW_LABELS:
             return self._get_album_options()
-        if self.view == "home":
-            return self._home_context_options()
-        options = []
+        options: list[Option] = self._home_spotlight_options() if self.view == "home" else []
         for s in self._songs:
             options.append(self._song_row(s))
-            
         return options
-
-    def _home_spotlight_info(self, songs: list[Song], album: "Album | None") -> dict:
-        """Contexto del álbum para el panel home (sin el pipeline de trivia retirado)."""
-        src = songs[0] if songs else album
-        if src is None:
-            return {}
-        if isinstance(src, Song):
-            return {"album": src.album, "artist": src.artist, "year": src.year, "genre": src.genre, "songs": len(songs)}
-        return {"album": src.name, "artist": src.artist, "year": src.year, "genre": "", "songs": len(songs)}
-
-    def _home_context_options(self) -> list[Option]:
-        info = getattr(self, "_current_spotlight_info", None)
-        if not info:
-            return []
-
-        def row(text: str, style: str) -> Option:
-            return Option(Text(f"  {text}", style=style), disabled=True)
-
-        year = info.get("year") or "N/A"
-        genre = info.get("genre") or "N/A"
-        return [
-            row(f"💿 Álbum:   {info.get('album') or 'N/A'}", f"bold {palette.text}"),
-            row(f"👤 Artista: {info.get('artist') or 'N/A'}", f"bold {palette.text}"),
-            row(f"📅 Año:     {year}", palette.sub),
-            row(f"🎸 Género:  {genre}", palette.sub),
-            row(f"🎵 Temas:   {info.get('songs', 0)}", palette.sub),
-        ]
 
     def _show_songs(self, songs: list[Song], title: str) -> None:
         self._songs = self._apply_filters(songs)
@@ -1025,6 +1354,8 @@ class TheIAPlayerApp(KitApp):
             if target_album_id:
                 self._current_spotlight_album_id = target_album_id
                 cache_key = f"home-album-{target_album_id}"
+                spot_cached = self._read_spotlight(target_album_id)
+                self._current_spotlight_text = str(spot_cached.get("trivia") or "") if spot_cached else ""
 
                 # Render immediately with cached album songs or current song in queue (0ms)
                 cached = self.dirs.read_cache(cache_key)
@@ -1345,6 +1676,8 @@ class TheIAPlayerApp(KitApp):
         if song.album_id and song.album_id != getattr(self, "_current_spotlight_album_id", None):
             if self.view == "home":
                 self._current_spotlight_album_id = song.album_id
+                spot_cached = self._read_spotlight(song.album_id)
+                self._current_spotlight_text = str(spot_cached.get("trivia") or "") if spot_cached else ""
 
                 cached_album = self.dirs.read_cache(f"home-album-{song.album_id}")
                 if cached_album and cached_album.get("songs"):
@@ -1362,6 +1695,7 @@ class TheIAPlayerApp(KitApp):
             art_path = self.client.cached_art(song.cover_art) if (self.client and song.cover_art) else None
             self.mpris.set_song(song, str(art_path) if art_path else "")
             self.mpris.set_playing(True)
+        self._prefetch_upcoming_spotlights()
         self._send_notification(song)
         self._check_autoplay()
 
