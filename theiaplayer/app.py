@@ -853,7 +853,27 @@ class TheIAPlayerApp(KitApp):
 
     # ── loading songs into the tracks pane ────────────────────────────
     async def _fetch_songs_for_view(self, view_id: str) -> list[Song]:
-        if view_id == "all-songs":
+        if view_id == "home":
+            # Rama home restaurada tras la poda 624a4b8, que la eliminó y
+            # dejaba el panel de inicio vacío (fetch devolvía []). Sin el
+            # pipeline de trivia/Gemini, que la poda retiró a propósito.
+            current_song = self.queue.current
+            album_id = current_song.album_id if (current_song and current_song.album_id) else None
+            if not album_id:
+                # Sin reproducción: álbum del día, selección determinista por fecha
+                album_list = await self.client.get_album_list("recent", size=30)
+                if not album_list:
+                    return []
+                album_id = random.Random(time.strftime("%Y-%m-%d")).choice(album_list).id
+            self._current_spotlight_album_id = album_id
+            cached_album = self.dirs.read_cache(f"home-album-{album_id}")
+            if cached_album and cached_album.get("songs"):
+                return [Song.from_dict(s) for s in cached_album["songs"]]
+            songs = await self.client.get_album_songs(album_id)
+            if songs:
+                self.dirs.write_cache(f"home-album-{album_id}", {"songs": [s.to_dict() for s in songs]})
+            return songs
+        elif view_id == "all-songs":
             return await self.client.get_all_songs()
         elif view_id == "shuffle-all":
             songs = await self.client.get_all_songs()

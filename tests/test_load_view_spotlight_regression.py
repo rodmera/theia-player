@@ -24,7 +24,6 @@ def _home_app(album_id: str = "68TD6ySy8TnALZNZVNHYOp"):
     app.dirs.write_cache = MagicMock()
     app.notify = MagicMock()
     app._connection_trouble = MagicMock()
-    app._show_songs = MagicMock()
     app._load_art = MagicMock()
     app._songs = []
     app._playlists = []
@@ -48,5 +47,83 @@ def _raw_load_view():
 
 def test_load_view_home_with_album_does_not_crash():
     app = _home_app()
+    app._show_songs = MagicMock()  # bare app sin DOM: mockeamos el render
     asyncio.run(_raw_load_view()(app, "home"))
     app._fetch_songs_for_view.assert_awaited_once_with("home")
+
+
+# ── home debe traer canciones de verdad (la poda 624a4b8 dejó
+# _fetch_songs_for_view sin rama "home" → devolvía [] → home vacío) ──
+
+
+def _song(album_id: str = "alb-1", title: str = "Tema"):
+    from theiaplayer.models import Song
+    return Song(id="s1", title=title, artist="Art", album="Alb",
+                album_id=album_id, duration=100)
+
+
+def _fetch_app(current=None, albums=None, album_songs=None):
+    app = TheIAPlayerApp.__new__(TheIAPlayerApp)
+    app.client = MagicMock()
+    app.client.get_album_songs = AsyncMock(return_value=album_songs or [])
+    app.client.get_album_list = AsyncMock(return_value=albums or [])
+    app.dirs = MagicMock()
+    app.dirs.read_cache = MagicMock(return_value=None)
+    app.dirs.write_cache = MagicMock()
+    app.queue = MagicMock()
+    app.queue.current = current
+    return app
+
+
+def _raw_fetch():
+    fn = TheIAPlayerApp._fetch_songs_for_view
+    while hasattr(fn, "__wrapped__"):
+        fn = fn.__wrapped__
+    assert inspect.iscoroutinefunction(fn)
+    return fn
+
+
+def test_fetch_home_uses_current_song_album():
+    song = _song(album_id="alb-actual")
+    tracks = [_song(album_id="alb-actual", title="Uno")]
+    app = _fetch_app(current=song, album_songs=tracks)
+    out = asyncio.run(_raw_fetch()(app, "home"))
+    assert out == tracks
+    app.client.get_album_songs.assert_awaited_once_with("alb-actual")
+    app.client.get_album_list.assert_not_awaited()
+
+
+def test_fetch_home_album_of_day_when_nothing_playing():
+    from theiaplayer.models import Album
+    albums = [Album(id="a1", name=" Disco ", artist="X"), Album(id="a2", name="Otro", artist="Y")]
+    tracks = [_song(album_id="a2", title="Solo del elegido")]
+    app = _fetch_app(current=None, albums=albums, album_songs=tracks)
+    # get_album_songs se llama con el id elegido de forma determinista
+    out = asyncio.run(_raw_fetch()(app, "home"))
+    assert out == tracks
+    app.client.get_album_list.assert_awaited_once_with("recent", size=30)
+    called_with = app.client.get_album_songs.await_args.args[0]
+    assert called_with in ("a1", "a2")
+
+
+def test_fetch_home_empty_library_returns_empty():
+    app = _fetch_app(current=None, albums=[])
+    assert asyncio.run(_raw_fetch()(app, "home")) == []
+
+
+def test_load_view_home_populates_tracks_list():
+    """Home no debe quedar vacío: el fetch real (no mockeado) llena el panel."""
+    song = _song(album_id="alb-home")
+    tracks = [_song(album_id="alb-home", title="Track home")]
+    app = _home_app(album_id="alb-home")
+    app.__dict__.pop("_fetch_songs_for_view", None)  # método real, no el mock
+    app.queue.current = song
+    app._selection = set()
+    app.view = "home"
+    app.query_one = MagicMock()
+    app._fill = MagicMock()
+    app.client.get_album_songs = AsyncMock(return_value=tracks)
+    app.client.get_album_list = AsyncMock(return_value=[])
+    asyncio.run(_raw_load_view()(app, "home"))
+    assert app._songs, "home quedó vacío: _show_songs nunca recibió canciones"
+    assert [s.title for s in app._songs] == ["Track home"]
