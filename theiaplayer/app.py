@@ -2432,7 +2432,42 @@ class TheIAPlayerApp(KitApp):
 
     def action_queue_remove(self) -> None:
         focused = self.focused
-        if focused is None or focused.id != "queue-list":
+        if focused is None:
+            return
+        if focused.id == "tracks-list" and self.view.startswith("pl:"):
+            pid = self.view.split(":", 1)[1]
+            ol_t = self.query_one("#tracks-list", NavList)
+            if self._selection:
+                target_ids = [s.id for s in self._songs if s.id in self._selection]
+            elif ol_t.highlighted is not None and 0 <= ol_t.highlighted < len(self._songs):
+                target_ids = [self._songs[ol_t.highlighted].id]
+            else:
+                return
+            if not target_ids and ol_t.highlighted is not None and 0 <= ol_t.highlighted < len(self._songs):
+                target_ids = [self._songs[ol_t.highlighted].id]
+            if target_ids:
+                self._playlist_remove_tracks(pid, target_ids)
+            return
+        if focused.id == "sidebar-list":
+            ol_s = self.query_one("#sidebar-list", ClickList)
+            if ol_s.highlighted is None:
+                return
+            opt = ol_s.get_option_at_index(ol_s.highlighted)
+            oid = opt.id if opt else None
+            if not oid:
+                return
+            real_id = oid.split(":", 1)[1] if oid.startswith("pin:") else oid
+            if not real_id.startswith("pl:"):
+                return
+            pid = real_id.split(":", 1)[1]
+            pl = next((p for p in self._playlists if p.id == pid), None)
+            label = pl.name if pl else pid
+            self.push_screen(
+                InputModal(f"delete “{label}”? type yes", placeholder="yes"),
+                lambda ans: self._playlist_delete(pid) if (ans or "").strip().lower() in ("yes", "si", "sí") else None,
+            )
+            return
+        if focused.id != "queue-list":
             return
         ol = self.query_one("#queue-list", NavList)
         if ol.highlighted is None:
@@ -2480,10 +2515,18 @@ class TheIAPlayerApp(KitApp):
         return None
 
     def action_playlist_add(self) -> None:
-        song = self._highlighted_song()
-        if song is None:
+        focused = self.focused
+        songs: list[Song] = []
+        if self._selection and focused is not None and focused.id == "tracks-list":
+            songs = [s for s in self._songs if s.id in self._selection]
+        if not songs:
+            one = self._highlighted_song()
+            songs = [one] if one is not None else []
+        if not songs:
             self.notify("highlight a track first (tracks or queue panel)", timeout=3)
             return
+
+        label = f"{len(songs)} tracks" if len(songs) > 1 else f"“{songs[0].title}”"
 
         def picked(choice: dict | None) -> None:
             if not choice:
@@ -2491,54 +2534,154 @@ class TheIAPlayerApp(KitApp):
             if choice["action"] == "new":
                 self.push_screen(
                     InputModal("new playlist", placeholder="name"),
-                    lambda name: self._playlist_create(name, song) if name else None,
+                    lambda name: self._playlist_create(name, songs) if name else None,
                 )
             elif choice["action"] == "add":
                 playlist_ids = choice["playlist_ids"]
                 if not playlist_ids:
                     return
-                for pid in playlist_ids:
-                    self._playlist_append(pid, song)
+                self._playlist_append_many(list(playlist_ids), songs)
 
-        self.push_screen(PlaylistPickerModal(f"add “{song.title}” to…", self._playlists), picked)
+        self.push_screen(PlaylistPickerModal(f"add {label} to…", self._playlists), picked)
 
     def _playlist_created_name(self, name: str | None) -> None:
         if name:
-            self._playlist_create(name, None)
+            self._playlist_create(name, [])
 
-    @work(group="mutate")
-    async def _playlist_create(self, name: str, song: Song | None) -> None:
+    @work(group="playlist_mut")
+    async def _playlist_create(self, name: str, songs: list[Song] | Song | None) -> None:
+        batch = [songs] if isinstance(songs, Song) else list(songs or [])
+        if getattr(self, "_playlist_busy", False):
+            self.notify("playlist update in progress", timeout=2)
+            return
+        self._playlist_busy = True
         self._mutations += 1
         try:
-            await self.client.create_playlist(name, [song.id] if song else [])
+            await self.client.create_playlist(name, [s.id for s in batch])
         except Exception as e:
             self.notify(f"couldn't create playlist: {e}", severity="error", timeout=5)
             return
         finally:
             self._mutations -= 1
-        self.notify(
-            f"created “{name}”" + (f" with {song.title}" if song else ""), timeout=3
-        )
+            self._playlist_busy = False
+        if batch and self._selection:
+            self._selection.difference_update({s.id for s in batch})
+            self._render_tracks()
+        suffix = f" with {len(batch)} tracks" if len(batch) > 1 else (f" with {batch[0].title}" if batch else "")
+        self.notify(f"created “{name}”{suffix}", timeout=3)
         self._load_playlists()
 
-    @work(group="mutate")
-    async def _playlist_append(self, playlist_id: str, song: Song) -> None:
+    @work(group="playlist_mut")
+    async def _playlist_append_many(self, playlist_ids: list[str], songs: list[Song] | Song) -> None:
+        batch = [songs] if isinstance(songs, Song) else list(songs)
+        if not batch or not playlist_ids:
+            return
+        if getattr(self, "_playlist_busy", False):
+            self.notify("playlist update in progress", timeout=2)
+            return
+        self._playlist_busy = True
         self._mutations += 1
+        succeeded: list[str] = []
+        failed: list[str] = []
         try:
-            await self.client.add_to_playlist(playlist_id, [song.id])
+            for pid in playlist_ids:
+                try:
+                    await self.client.add_to_playlist(pid, [s.id for s in batch])
+                    succeeded.append(pid)
+                    self._unlink_playlist_cache(pid)
+                except Exception as e:
+                    failed.append(pid)
+                    pl = next((p for p in self._playlists if p.id == pid), None)
+                    self.notify(f"couldn't add to “{pl.name if pl else pid}”: {e}", severity="error", timeout=5)
+        finally:
+            self._mutations -= 1
+            self._playlist_busy = False
+        if not succeeded:
+            return
+        if not failed and self._selection:
+            self._selection.difference_update({s.id for s in batch})
+            self._render_tracks()
+        what = f"{len(batch)} tracks " if len(batch) > 1 else ""
+        if len(succeeded) == 1:
+            pl = next((p for p in self._playlists if p.id == succeeded[0]), None)
+            self.notify(f"added {what}to “{pl.name if pl else 'playlist'}”", timeout=3)
+        else:
+            self.notify(f"added {what}to {len(succeeded)} playlists", timeout=3)
+        self._load_playlists()
+
+    def _unlink_playlist_cache(self, playlist_id: str) -> None:
+        if not playlist_id or "/" in playlist_id or "\\" in playlist_id or ".." in playlist_id or "\x00" in playlist_id:
+            return
+        try:
+            cache_root = self.dirs.cache_dir.resolve()
+            target = (cache_root / f"playlist-songs-{playlist_id}.json").resolve()
+            if target.parent != cache_root:
+                return
+            target.unlink()
+        except OSError:
+            pass
+
+    @work(group="playlist_mut")
+    async def _playlist_remove_tracks(self, playlist_id: str, song_ids: list[str]) -> None:
+        from collections import Counter
+        counts = Counter(song_ids)
+        if not counts:
+            return
+        if getattr(self, "_playlist_busy", False):
+            self.notify("playlist update in progress", timeout=2)
+            return
+        self._playlist_busy = True
+        self._mutations += 1
+        ordered: list[int] = []
+        try:
+            server_songs = await self.client.get_playlist_songs(playlist_id)
+            matched: list[int] = []
+            for i, s in enumerate(server_songs):
+                if counts.get(s.id, 0) > 0:
+                    matched.append(i)
+                    counts[s.id] -= 1
+            ordered = sorted(matched, reverse=True)
+            if ordered:
+                await self.client.remove_from_playlist(playlist_id, ordered)
         except Exception as e:
-            self.notify(f"couldn't add to playlist: {e}", severity="error", timeout=5)
+            self.notify(f"couldn't remove from playlist: {e}", severity="error", timeout=5)
             return
         finally:
             self._mutations -= 1
-        playlist = next((p for p in self._playlists if p.id == playlist_id), None)
-        self.notify(f"added to “{playlist.name if playlist else 'playlist'}”", timeout=3)
-        # the playlist's cached songs are stale now
-        try:
-            (self.dirs.cache_dir / f"playlist-songs-{playlist_id}.json").unlink()
-        except OSError:
-            pass
+            self._playlist_busy = False
+        self._selection.difference_update(song_ids)
+        self._unlink_playlist_cache(playlist_id)
+        if ordered:
+            self.notify(f"removed {len(ordered)} track(s) from playlist", timeout=3)
         self._load_playlists()
+        if self.view == f"pl:{playlist_id}":
+            self._load_view(self.view)
+
+    @work(group="playlist_mut")
+    async def _playlist_delete(self, playlist_id: str) -> None:
+        if getattr(self, "_playlist_busy", False):
+            self.notify("playlist update in progress", timeout=2)
+            return
+        self._playlist_busy = True
+        self._mutations += 1
+        try:
+            await self.client.delete_playlist(playlist_id)
+        except Exception as e:
+            self.notify(f"couldn't delete playlist: {e}", severity="error", timeout=5)
+            return
+        finally:
+            self._mutations -= 1
+            self._playlist_busy = False
+        self._unlink_playlist_cache(playlist_id)
+        pin_key = f"pl:{playlist_id}"
+        state = self.dirs.load_state()
+        pins = state.get("pins") if isinstance(state, dict) else None
+        if isinstance(pins, list) and any(isinstance(p, dict) and p.get("id") == pin_key for p in pins):
+            self.dirs.save_state({"pins": [p for p in pins if not (isinstance(p, dict) and p.get("id") == pin_key)]})
+        self.notify("playlist deleted", timeout=3)
+        self._load_playlists()
+        if self.view == pin_key:
+            self._load_view("all-songs")
 
     # ── starring ──────────────────────────────────────────────────────
     def action_star(self) -> None:

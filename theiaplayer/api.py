@@ -119,6 +119,14 @@ class SubsonicClient:
     async def add_to_playlist(self, playlist_id: str, song_ids: list[str]) -> None:
         await self._get("updatePlaylist", playlistId=playlist_id, songIdToAdd=song_ids)
 
+    async def remove_from_playlist(self, playlist_id: str, song_indexes: list[int]) -> None:
+        if not song_indexes:
+            return
+        await self._get("updatePlaylist", playlistId=playlist_id, songIndexToRemove=[str(i) for i in song_indexes])
+
+    async def delete_playlist(self, playlist_id: str) -> None:
+        await self._get("deletePlaylist", id=playlist_id)
+
     async def get_playlist_songs(self, playlist_id: str) -> list[Song]:
         body = await self._get("getPlaylist", id=playlist_id)
         return [Song.from_api(s) for s in body.get("playlist", {}).get("entry", [])]
