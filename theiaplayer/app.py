@@ -749,8 +749,8 @@ class TheIAPlayerApp(KitApp):
                         "border_title": "favorito",
                     }
 
-            # Categorize playlists into Ambientes, Géneros, and Playlists
-            mood_keywords = ["lectura", "suave", "nocturna", "work", "focus", "concentración", "chill", "relax", "ambient", "mezcla", "joyas", "80s", "top 50", "agregadas"]
+            # Categorize playlists into Ambientes (moods/épocas), Géneros, and Playlists
+            mood_keywords = ["lectura", "suave", "nocturna", "work", "focus", "concentración", "chill", "relax", "ambient", "joyas", "80s"]
 
             ambientes = []
             generos = []
@@ -773,11 +773,11 @@ class TheIAPlayerApp(KitApp):
                     "lectura": "📖",
                     "suave": "☕",
                     "nocturna": "🌙",
-                    "mezcla": "🔀",
+                    "deep work": "🎯",
+                    "work": "🎯",
+                    "focus": "🎯",
                     "joyas": "💎",
                     "80s": "🎸",
-                    "top 50": "🔥",
-                    "agregadas": "✨",
                 }
                 for p in ambientes:
                     name_l = p.name.lower()
