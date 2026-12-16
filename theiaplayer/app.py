@@ -749,11 +749,15 @@ class TheIAPlayerApp(KitApp):
                         "border_title": "favorito",
                     }
 
+            import unicodedata
+            def _norm(s: str) -> str:
+                return "".join(c for c in unicodedata.normalize("NFD", s.lower()) if unicodedata.category(c) != "Mn")
+
             # Categorize playlists into Ambientes (moods/épocas), Géneros, and Playlists
             mood_keywords = [
-                "lectura", "suave", "nocturna", "work", "focus", "concentración",
-                "chill", "relax", "ambient", "joyas", "80s", "energía", "mañana",
-                "90s", "clásicos", "sin escuchar",
+                "lectura", "suave", "nocturna", "work", "focus", "concentracion",
+                "chill", "relax", "ambient", "joyas", "80s", "energia", "manana",
+                "90s", "clasicos", "sin escuchar",
             ]
 
             ambientes = []
@@ -761,8 +765,8 @@ class TheIAPlayerApp(KitApp):
             others = []
 
             for p in self._playlists:
-                name_l = p.name.lower()
-                if name_l.startswith(("género · ", "genre · ")):
+                name_l = _norm(p.name)
+                if name_l.startswith(("genero · ", "genre · ")):
                     generos.append(p)
                 elif any(kw in name_l for kw in mood_keywords):
                     ambientes.append(p)
@@ -781,14 +785,14 @@ class TheIAPlayerApp(KitApp):
                     "focus": "🎯",
                     "joyas": "💎",
                     "80s": "🎸",
-                    "energía": "⚡",
-                    "mañana": "🌅",
+                    "energia": "⚡",
+                    "manana": "🌅",
                     "90s": "🪩",
-                    "clásicos": "📻",
+                    "clasicos": "📻",
                     "sin escuchar": "🆕",
                 }
                 for p in ambientes:
-                    name_l = p.name.lower()
+                    name_l = _norm(p.name)
                     icon = "🎧"
                     for kw, ic in icons_map.items():
                         if kw in name_l:
