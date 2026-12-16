@@ -696,7 +696,7 @@ class TheIAPlayerApp(KitApp):
 
             # Render Álbumes (album browsing section)
             options.append(Option(Text(" "), disabled=True))
-            options.append(Option(Text(" álbumes", style=f"bold {palette.dim}"), disabled=True))
+            options.append(Option(Text("álbumes", style=f"bold {palette.dim}"), disabled=True))
             album_glyphs = {
                 "albums-all": "💿",
                 "albums-newest": "✨",
@@ -708,7 +708,7 @@ class TheIAPlayerApp(KitApp):
                 row = Text(no_wrap=True, overflow="ellipsis")
                 glyph = album_glyphs.get(view_id, "💿")
                 color = palette.mauve
-                row.append(f" {glyph} ", style=color)
+                row.append(f"{glyph} ", style=color)
                 row.append(label, style=palette.text)
                 options.append(Option(row, id=view_id))
 
@@ -724,7 +724,7 @@ class TheIAPlayerApp(KitApp):
             pins = state.get("pins", [])
             if pins:
                 options.append(Option(Text(" "), disabled=True))
-                options.append(Option(Text(" favorites", style=f"bold {palette.dim}"), disabled=True))
+                options.append(Option(Text("favorites", style=f"bold {palette.dim}"), disabled=True))
                 for pin in pins:
                     row = Text(no_wrap=True, overflow="ellipsis")
                     glyph = "📌"
@@ -737,7 +737,7 @@ class TheIAPlayerApp(KitApp):
                         pin_type = "Álbum"
                     elif pin["id"].startswith("pl:"):
                         glyph = icons.LIST
-                    row.append(f" {glyph} ", style=palette.peach)
+                    row.append(f"{glyph} ", style=palette.peach)
                     row.append(pin["name"], style=palette.text)
                     pin_option_id = f"pin:{pin['id']}"
                     options.append(Option(row, id=pin_option_id))
@@ -768,7 +768,7 @@ class TheIAPlayerApp(KitApp):
             # Render Ambientes / Moods
             if ambientes:
                 options.append(Option(Text(" "), disabled=True))
-                options.append(Option(Text(" ambientes & modos", style=f"bold {palette.dim}"), disabled=True))
+                options.append(Option(Text("ambientes & modos", style=f"bold {palette.dim}"), disabled=True))
                 icons_map = {
                     "lectura": "📖",
                     "suave": "☕",
@@ -786,7 +786,7 @@ class TheIAPlayerApp(KitApp):
                             icon = ic
                             break
                     row = Text(no_wrap=True, overflow="ellipsis")
-                    row.append(f" {icon} ", style=palette.sub)
+                    row.append(f"{icon} ", style=palette.sub)
                     row.append(p.name, style=palette.text)
                     row.append(f" {p.song_count}♪", style=palette.vfaint)
                     pl_option_id = f"pl:{p.id}"
@@ -804,7 +804,7 @@ class TheIAPlayerApp(KitApp):
             # Render Playlists
             if others:
                 options.append(Option(Text(" "), disabled=True))
-                options.append(Option(Text(" playlists", style=f"bold {palette.dim}"), disabled=True))
+                options.append(Option(Text("playlists", style=f"bold {palette.dim}"), disabled=True))
                 current_folder = None
                 for p in others:
                     row = Text(no_wrap=True, overflow="ellipsis")
@@ -815,7 +815,7 @@ class TheIAPlayerApp(KitApp):
                             folder_row = Text(no_wrap=True, overflow="ellipsis")
                             is_collapsed = folder in self._collapsed_folders
                             icon = "📁" if is_collapsed else "📂"
-                            folder_row.append(f" {icon} {folder}", style=f"bold {palette.peach}")
+                            folder_row.append(f"{icon} {folder}", style=f"bold {palette.peach}")
                             folder_option_id = f"folder:{folder}"
                             options.append(Option(folder_row, id=folder_option_id))
 
@@ -828,7 +828,7 @@ class TheIAPlayerApp(KitApp):
 
                         if folder in self._collapsed_folders:
                             continue
-                        row.append("   ", style=palette.vfaint)
+                        row.append("  ", style=palette.vfaint)
                         row.append(f"{icons.LIST} ", style=palette.lav)
                         row.append(name, style=palette.text)
                         row.append(f" {p.song_count}♪", style=palette.vfaint)
@@ -854,11 +854,11 @@ class TheIAPlayerApp(KitApp):
             # Render Géneros
             if generos:
                 options.append(Option(Text(" "), disabled=True))
-                options.append(Option(Text(" géneros", style=f"bold {palette.dim}"), disabled=True))
+                options.append(Option(Text("géneros", style=f"bold {palette.dim}"), disabled=True))
                 for p in generos:
                     clean_name = p.name.split("·", 1)[1].strip() if "·" in p.name else p.name
                     row = Text(no_wrap=True, overflow="ellipsis")
-                    row.append("  🎷 ", style=palette.blue)
+                    row.append("🎷 ", style=palette.blue)
                     row.append(clean_name, style=palette.text)
                     row.append(f" {p.song_count}♪", style=palette.vfaint)
                     pl_option_id = f"pl:{p.id}"
@@ -874,7 +874,7 @@ class TheIAPlayerApp(KitApp):
                     }
 
             new_row = Text(no_wrap=True)
-            new_row.append(f" {icons.PLUS} ", style=palette.green)
+            new_row.append(f"{icons.PLUS} ", style=palette.green)
             new_row.append("new playlist", style=palette.sub)
             options.append(Option(new_row, id="pl-new"))
             tooltip_map["pl-new"] = {
