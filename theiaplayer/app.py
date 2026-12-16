@@ -316,7 +316,7 @@ class TheIAPlayerApp(KitApp):
     .panel { border: round $kit-border; }
     .panel:focus-within { border: round $kit-border-focus; }
     .panel NavList { height: 1fr; }
-    #sidebar-panel { width: 26; }
+    #sidebar-panel { width: 32; }
     #tracks-panel { width: 1fr; }
     #side { width: 36; }
     #art-panel { height: 40%; min-height: 12; border: round $kit-border; }
@@ -773,7 +773,6 @@ class TheIAPlayerApp(KitApp):
                     "lectura": "📖",
                     "suave": "☕",
                     "nocturna": "🌙",
-                    "deep work": "🎯",
                     "work": "🎯",
                     "focus": "🎯",
                     "joyas": "💎",
