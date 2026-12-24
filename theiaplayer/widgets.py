@@ -52,7 +52,7 @@ class Logo(Static):
 
     def tick(self) -> None:
         self._phase += 0.55
-        self.update(self.logo_text())
+        self.update(self.logo_text(), layout=False)
 
     def logo_text(self) -> Text:
         t = Text()
@@ -73,7 +73,7 @@ class Visualizer(Static):
 
     def tick(self) -> None:
         self.model.tick()
-        self.update(self.model.render())
+        self.update(self.model.render(), layout=False)
 
 class NowPlaying(Static):
     """The two-line transport: viz + title marquee + star on top, smooth
@@ -138,7 +138,7 @@ class NowPlaying(Static):
             self._title_flash -= 1
         if self._vol_flash > 0:
             self._vol_flash -= 1
-        self.update(self._render_lines())
+        self.update(self._render_lines(), layout=False)
 
     # ── drawing ───────────────────────────────────────────────────────
     def _render_lines(self) -> Text:

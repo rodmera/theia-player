@@ -637,7 +637,10 @@ class TheIAPlayerApp(KitApp):
                 now.tick()
                 now._idle_settled = not (is_playing or viz_settling or now._title_flash > 0 or now._vol_flash > 0)
 
-            panel = self.query_one("#tracks-panel")
+            panel = getattr(self, "_cached_tracks_panel", None)
+            if panel is None or not panel.is_mounted:
+                panel = self.query_one("#tracks-panel")
+                self._cached_tracks_panel = panel
             if busy:
                 panel.border_subtitle = f"{anim.spinner(int(now._tick))} refreshing"
             elif panel.border_subtitle and "refreshing" in panel.border_subtitle:
