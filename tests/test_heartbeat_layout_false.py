@@ -21,6 +21,8 @@ def test_animated_widgets_tick_without_relayout() -> None:
 
         async with _Host().run_test() as pilot:
             await pilot.pause()
+            logo_w = pilot.app.query_one("#logo", Logo)
+            assert logo_w.size.width > 0 and "theia-player" in str(logo_w.render())
             for cls_id in ("#logo", "#viz", "#now"):
                 w = pilot.app.query_one(cls_id)
                 spy = MagicMock(wraps=w.update)

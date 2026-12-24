@@ -47,8 +47,8 @@ class Logo(Static):
     """
 
     def __init__(self, **kwargs) -> None:
-        super().__init__(**kwargs)
         self._phase = 0.0
+        super().__init__(self.logo_text(), **kwargs)
 
     def tick(self) -> None:
         self._phase += 0.55
