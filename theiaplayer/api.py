@@ -407,9 +407,13 @@ class SubsonicClient:
     # ── cover art ─────────────────────────────────────────────────────
     # 1200px: big enough that kitty/sixel terminals get a crisp image at
     # any panel size; halfcell terminals are bounded by cells either way
-    def cached_art(self, cover_id: str, size: int = 1200) -> Path | None:
-        path = self._art_dir / f"{cover_id.replace('/', '_')}-{size}"
-        return path if path.exists() and path.stat().st_size > 0 else None
+    def cached_art(self, cover_id: str, size: int = 512) -> Path | None:
+        safe_id = cover_id.replace("/", "_")
+        for candidate_size in dict.fromkeys((size, 512, 1200)):
+            path = self._art_dir / f"{safe_id}-{candidate_size}"
+            if path.exists() and path.stat().st_size > 0:
+                return path
+        return None
 
     async def cover_art(self, cover_id: str, size: int = 512) -> Path:
         path = self._art_dir / f"{cover_id.replace('/', '_')}-{size}"

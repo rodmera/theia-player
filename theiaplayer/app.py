@@ -2750,8 +2750,12 @@ class TheIAPlayerApp(KitApp):
             panel.placeholder()
             return
         panel.show(path, key)
-        # Actualizar en caliente MPRIS una vez que la carátula se ha descargado en disco
-        if self.mpris is not None and self.queue.current is not None:
+        # Actualizar en caliente MPRIS solo si la carátula corresponde a la canción sonando
+        if (
+            self.mpris is not None
+            and self.queue.current is not None
+            and self.queue.current.cover_art == cover_id
+        ):
             self.mpris.set_song(self.queue.current, str(path))
 
     # ── search ────────────────────────────────────────────────────────
