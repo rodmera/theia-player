@@ -132,7 +132,7 @@ Si deseas empaquetar el reproductor en un **único archivo binario ejecutable de
 | `C` | Reseña completa del álbum (booklet_notes, autor, productor, músicos; `1`-`9` salta a colaboradores en biblioteca) |
 | `I` | Estadísticas de escucha (top artistas, álbumes, géneros, reproducciones, favoritos, sin escuchar) |
 | `Y` | Signal Path (formato, sample rate/bit depth, ReplayGain aplicado, gapless, dispositivo) |
-| `F` | Focus: filtros combinables por década, género, reproducciones, favoritos, sin escuchar y etiqueta propia |
+| `F` | Focus: filtros combinables por década, género, reproducciones, favoritos, sin escuchar y etiqueta propia (`c` pide confirmación `s/n` antes de limpiar) |
 | `K` | Explorar por productor, compositor o músico desde el caché de Spotlight |
 | `o` | Radio desde el tema, álbum o artista actual (solo biblioteca, con diversidad de artistas) |
 | `M` | Etiquetas propias por álbum (JSON local en `~/.local/share/theia-player/album_tags.json`, nunca modifica los FLAC) |

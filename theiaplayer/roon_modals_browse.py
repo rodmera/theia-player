@@ -29,6 +29,48 @@ def _fold(text: object) -> str:
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
 
 
+class ConfirmClearFiltersModal(ModalScreen[bool]):
+    """Diálogo de confirmación antes de borrar todos los filtros en FocusModal."""
+
+    BINDINGS = [
+        Binding("escape,n,N", "deny", show=False),
+        Binding("enter,s,S", "confirm", show=False),
+    ]
+    DEFAULT_CSS = """
+    ConfirmClearFiltersModal { align: center middle; background: $kit-overlay; }
+    #confirm-clear-box { width: 48; max-width: 90%; height: auto; background: $kit-modal-bg; border: round $kit-border-focus; padding: 1 2; }
+    #confirm-clear-title, #confirm-clear-hint { text-align: center; background: $kit-modal-bg; }
+    #confirm-clear-title { margin-bottom: 1; }
+    #confirm-clear-buttons { height: auto; align: center middle; background: $kit-modal-bg; margin-bottom: 1; }
+    ConfirmClearFiltersModal Button { margin: 0 1; }
+    """
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="confirm-clear-box"):
+            yield Static(Text("¿Borrar todos los filtros? (s/n)", style=f"bold {palette.peach}"), id="confirm-clear-title")
+            with Horizontal(id="confirm-clear-buttons"):
+                yield Button("Sí", variant="warning", id="confirm-clear-yes")
+                yield Button("No", id="confirm-clear-no")
+            yield Static(Text("Enter / s confirmar  ·  Esc / n cancelar", style=palette.dim), id="confirm-clear-hint")
+
+    def on_mount(self) -> None:
+        self.query_one("#confirm-clear-yes", Button).focus()
+
+    @on(Button.Pressed, "#confirm-clear-yes")
+    def _btn_yes(self) -> None:
+        self.action_confirm()
+
+    @on(Button.Pressed, "#confirm-clear-no")
+    def _btn_no(self) -> None:
+        self.action_deny()
+
+    def action_confirm(self) -> None:
+        self.dismiss(True)
+
+    def action_deny(self) -> None:
+        self.dismiss(False)
+
+
 class FocusModal(ModalScreen[dict | None]):
     """Combinable Focus filter modal (decade, genre, plays, favorites, local tag)."""
 
@@ -105,7 +147,7 @@ class FocusModal(ModalScreen[dict | None]):
                 yield Button("Aplicar", variant="primary", id="focus-apply")
                 yield Button("Limpiar", variant="warning", id="focus-clear")
                 yield Button("Cancelar", id="focus-cancel")
-            yield Static(Text("Enter / Ctrl+S aplicar  ·  c limpiar  ·  Esc cancelar", style=palette.dim), id="focus-footer")
+            yield Static(Text("Enter / Ctrl+S aplicar  ·  c limpiar (confirma)  ·  Esc cancelar", style=palette.dim), id="focus-footer")
 
     def on_mount(self) -> None:
         pop_in(self.query_one("#focus-box"))
@@ -151,7 +193,11 @@ class FocusModal(ModalScreen[dict | None]):
         self.dismiss(out)
 
     def action_clear_filters(self) -> None:
-        self.dismiss({})
+        self.app.push_screen(ConfirmClearFiltersModal(), self._on_confirm_clear)
+
+    def _on_confirm_clear(self, confirmed: bool | None) -> None:
+        if confirmed is True:
+            self.dismiss({})
 
     def action_cancel(self) -> None:
         self.dismiss(None)

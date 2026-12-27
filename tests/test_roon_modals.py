@@ -295,13 +295,74 @@ async def test_focus_modal_no_hires_apply_clear_and_cancel():
         await pilot.pause()
         assert results[-1] == {"min_plays": 10}
 
-        # Clear with 'c'
-        modal3 = FocusModal(["Jazz"], ["1970s"], ["Vinilo"], current={"genre": "Jazz"})
+        # Clear with 'c': must ask confirmation first (Esc / n cancel keep filters & modal open; s / Enter confirm)
+        modal3 = FocusModal(["Jazz"], ["1970s"], ["Vinilo"], current={"genre": "Jazz", "decade": "1970s"})
         await app.push_screen(modal3, callback=results.append)
         await pilot.pause()
+        prev_len = len(results)
         await pilot.press("c")
         await pilot.pause()
+        assert app.screen.__class__.__name__ == "ConfirmClearFiltersModal"
+        await pilot.press("n")
+        await pilot.pause()
+        assert app.screen is modal3
+        assert len(results) == prev_len
+        assert modal3.query_one("#focus-genre").value == "Jazz"
+        assert modal3.query_one("#focus-decade").value == "1970s"
+
+        await pilot.press("c")
+        await pilot.pause()
+        assert app.screen.__class__.__name__ == "ConfirmClearFiltersModal"
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.screen is modal3
+        assert len(results) == prev_len
+        assert modal3.query_one("#focus-genre").value == "Jazz"
+
+        await pilot.press("c")
+        await pilot.pause()
+        await pilot.press("s")
+        await pilot.pause()
         assert results[-1] == {}
+
+        # Also confirm with Enter (initial focus on #confirm-clear-yes) and verify list length + modal closed
+        modal3b = FocusModal(["Jazz"], ["1970s"], ["Vinilo"], current={"genre": "Jazz"})
+        await app.push_screen(modal3b, callback=results.append)
+        await pilot.pause()
+        prev_len_b = len(results)
+        await pilot.press("c")
+        await pilot.pause()
+        assert app.screen.__class__.__name__ == "ConfirmClearFiltersModal"
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(results) == prev_len_b + 1
+        assert results[-1] == {}
+        assert app.screen is not modal3b
+
+        # Verify uppercase N cancels and button clicks work
+        modal3c = FocusModal(["Jazz"], ["1970s"], ["Vinilo"], current={"genre": "Jazz"})
+        await app.push_screen(modal3c, callback=results.append)
+        await pilot.pause()
+        prev_len_c = len(results)
+        await pilot.press("c")
+        await pilot.pause()
+        await pilot.press("N")
+        await pilot.pause()
+        assert app.screen is modal3c
+        assert len(results) == prev_len_c
+        await pilot.press("c")
+        await pilot.pause()
+        await pilot.click("#confirm-clear-no")
+        await pilot.pause()
+        assert app.screen is modal3c
+        assert len(results) == prev_len_c
+        await pilot.press("c")
+        await pilot.pause()
+        await pilot.click("#confirm-clear-yes")
+        await pilot.pause()
+        assert len(results) == prev_len_c + 1
+        assert results[-1] == {}
+        assert app.screen is not modal3c
 
         # Cancel with escape
         modal4 = FocusModal(["Jazz"], [], [])
