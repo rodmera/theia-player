@@ -85,6 +85,7 @@ class Song(_DictModel):
     play_count: int = 0
     genre: str = ""
     stream_url: str | None = None
+    album_artist: str = ""
 
     @classmethod
     def from_api(cls, d: dict) -> "Song":
@@ -107,6 +108,7 @@ class Song(_DictModel):
             play_count=int(d.get("playCount", 0) or 0),
             genre=d.get("genre", ""),
             stream_url=d.get("streamUrl"),
+            album_artist=d.get("albumArtist") or d.get("displayAlbumArtist") or "",
         )
 
 

@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html
+import re
 import secrets
 from pathlib import Path
 
@@ -25,6 +27,22 @@ CLIENT_NAME = "theia-player"
 
 class SubsonicError(Exception):
     """Server said no (bad auth, missing id, …)."""
+
+def _clean_bio_html(raw: str) -> str:
+    """Strip simple HTML tags and Last.fm footer links from an artist biography."""
+    text = re.sub(
+        r"<a\b[^>]*>[^<]*Read more on Last\.fm[^<]*</a>\.?",
+        "",
+        raw,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"<br\s*/?>|</p\s*>", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = html.unescape(text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
 
 def make_token(password: str) -> tuple[str, str]:
     """Return (token, salt) for the salted md5 auth scheme."""
@@ -99,6 +117,39 @@ class SubsonicClient:
     async def get_artist_albums(self, artist_id: str) -> list[Album]:
         body = await self._get("getArtist", id=artist_id)
         return [Album.from_api(a) for a in body.get("artist", {}).get("album", [])]
+
+    async def get_artist_info2(self, artist_id: str, count: int = 12) -> dict:
+        """OpenSubsonic getArtistInfo2 (biography + similar artists). Best-effort."""
+        empty = {
+            "biography": "",
+            "similar_artists": [],
+            "last_fm_url": "",
+            "large_image_url": "",
+        }
+        try:
+            body = await self._get("getArtistInfo2", id=artist_id, count=count)
+        except Exception:
+            return empty
+        info = body.get("artistInfo2")
+        if not isinstance(info, dict):
+            return empty
+        raw_bio = info.get("biography") or ""
+        bio = _clean_bio_html(raw_bio) if isinstance(raw_bio, str) else ""
+        raw_similar = info.get("similarArtist", [])
+        if isinstance(raw_similar, dict):
+            similar_artists = [raw_similar]
+        elif isinstance(raw_similar, list):
+            similar_artists = [a for a in raw_similar if isinstance(a, dict)]
+        else:
+            similar_artists = []
+        last_fm_url = info.get("lastFmUrl") or ""
+        large_image_url = info.get("largeImageUrl") or ""
+        return {
+            "biography": bio,
+            "similar_artists": similar_artists,
+            "last_fm_url": last_fm_url if isinstance(last_fm_url, str) else "",
+            "large_image_url": large_image_url if isinstance(large_image_url, str) else "",
+        }
 
     async def get_album_songs(self, album_id: str) -> list[Song]:
         body = await self._get("getAlbum", id=album_id)

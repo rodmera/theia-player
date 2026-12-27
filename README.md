@@ -129,26 +129,29 @@ Si deseas empaquetar el reproductor en un **único archivo binario ejecutable de
 | `a` / `A` | queue / play next (works in search too) |
 | `p` | add track to playlists (multi-select) |
 | `i` | pin view / highlighted item to favorites (Pins) |
-| `C` | Créditos Roon, Reseña y Navegación por Colaboradores |
-| `ctrl+s` | Inspeccionar cadena de audio (Signal Path / Bit-Perfect / DAC info) |
-| `ctrl+f` | Modo Focus (filtros avanzados: Hi-Res, décadas, joyas no escuchadas) |
-| `ctrl+w` | Ambientes & Modos (acceso directo a Lectura, Música Suave, Sesión Nocturna) |
-| `ctrl+v` | Ediciones & Versiones del Álbum (Original vs Remaster / Deluxe) |
-| `ctrl+g` | Cambiar de servidor Navidrome (profile switcher en caliente) |
+| `C` | Reseña completa del álbum (booklet_notes, autor, productor, músicos; `1`-`9` salta a colaboradores en biblioteca) |
+| `I` | Estadísticas de escucha (top artistas, álbumes, géneros, reproducciones, favoritos, sin escuchar) |
+| `Y` | Signal Path (formato, sample rate/bit depth, ReplayGain aplicado, gapless, dispositivo) |
+| `F` | Focus: filtros combinables por década, género, reproducciones, favoritos, sin escuchar y etiqueta propia |
+| `K` | Explorar por productor, compositor o músico desde el caché de Spotlight |
+| `o` | Radio desde el tema, álbum o artista actual (solo biblioteca, con diversidad de artistas) |
+| `M` | Etiquetas propias por álbum (JSON local en `~/.local/share/theia-player/album_tags.json`, nunca modifica los FLAC) |
 | `ctrl+d` | Cambiar dispositivo de salida de audio (DAC, BT, parlantes) |
-| `backspace` / `alt+left` | Volver a la vista anterior (historial de navegación) |
+| `backspace` / `escape` / `alt+left` | Volver a la vista anterior (historial de navegación) |
+| `alt+a` / `alt+s` / `alt+o` | En vista de artista: filtrar álbumes / singles & EPs / todos los lanzamientos |
 | `s` / `r` | shuffle / repeat |
 | `f` | star / unstar |
 | `N` | toggle notifications (silent mode, muestra `[Silent]` en UI) |
 | `P` | modo privado (desactiva scrobbling temporal) |
+| `e` / `E` | Ir al álbum / artista del tema resaltado |
+| `v` | Alternar selección múltiple (`a`/`A`/`f` aplican a todos) |
+| `S` | Crear enlace para compartir (copia al portapapeles) |
 | `/` | search |
-| `h` `l` `j` `k` | move around, vim-style |
+| `h` `l` `j` `k` `g` `G` | move around, vim-style |
 | `t` / `T` | themes |
-| `ctrl+e` / `y` | equalizer (gains and presets, including AUTO genre adaptation) |
-| `Z` / `ctrl+t` | sleep timer (with smooth fade-out) |
-| `V` | visualizer style (bars, led, braille, wave, peak) |
-| `I` | listening stats & insights |
 | `L` | letra sincronizada (LRC) de la canción actual |
+| `R` | refrescar biblioteca desde el servidor |
+| `?` / `q` | ayuda / salir |
 
 ## control remoto CLI e integración multimedia (Wayland / Hyprland / Omarchy)
 

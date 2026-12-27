@@ -34,11 +34,18 @@ from ricekit.modals import HelpModal
 from ricekit.storage import AppDirs
 from ricekit.widgets import NavList, Splitter
 
-from theiaplayer import anim, config as playerconfig, mpris as mprismod, player as playermod
+from theiaplayer import anim, config as playerconfig, library_features as libfeat, mpris as mprismod, player as playermod
 from theiaplayer.api import SubsonicClient, SubsonicError
 from theiaplayer.art import CoverArt
 from theiaplayer.models import Album, Artist, Playlist, Song
 from theiaplayer.playqueue import PlayQueue
+from theiaplayer.roon_actions import (
+    RoonActionsMixin,
+    build_artist_header_options,
+    build_daily_selection_options,
+    merge_spotlight_preserving_existing,
+    resolve_album_artist,
+)
 from theiaplayer.screens import InputModal, LyricsModal, OnboardingScreen, SearchModal, PlaylistPickerModal
 from theiaplayer.widgets import ClickList, Logo, NowPlaying, PAUSE_GLYPH, PLAY_GLYPH
 
@@ -49,6 +56,7 @@ VIEWS = [
     ("recent", "recently played"),
     ("frequent", "most played"),
     ("starred", "starred"),
+    ("radio", "internet radio"),
     ("shuffle-all", "shuffle everything"),
 ]
 VIEW_LABELS = dict(VIEWS)
@@ -106,6 +114,12 @@ HELP_SECTIONS = [
             ("1-5", "rate track (0 = remove rating)"),
             ("v", "toggle track selection  (a/A/f apply to all selected)"),
             ("e / E", "go to album / artist of highlighted track"),
+            ("C", "reseña completa del álbum (1-9 colaboradores)"),
+            ("F", "Focus: filtros combinables de álbumes"),
+            ("K", "explorar por productor / compositor / músico"),
+            ("o", "radio desde tema, álbum o artista (biblioteca)"),
+            ("M", "etiquetas propias del álbum (JSON local)"),
+            ("I / Y", "estadísticas de escucha / Signal Path"),
             ("L", "show / scroll lyrics of current track"),
             ("S", "create share link (copies to clipboard)"),
             ("R", "refresh from server"),
@@ -259,7 +273,7 @@ def _run_gemini_spotlight_query(album_name: str, artist_name: str) -> dict | Non
         return None
 
 
-class TheIAPlayerApp(KitApp):
+class TheIAPlayerApp(RoonActionsMixin, KitApp):
     TITLE = "theia-player"
 
     BINDINGS = [
@@ -303,6 +317,13 @@ class TheIAPlayerApp(KitApp):
         Binding("alt+a", "filter_albums", "albums", show=False),
         Binding("alt+s", "filter_singles", "singles/EPs", show=False),
         Binding("alt+o", "filter_all", "all releases", show=False),
+        Binding("C", "show_spotlight_modal", "reseña", show=True),
+        Binding("I", "show_stats", "stats", show=False),
+        Binding("Y", "show_signal_path", "signal path", show=False),
+        Binding("F", "show_focus", "focus", show=True),
+        Binding("K", "show_credits_explorer", "créditos", show=False),
+        Binding("o", "start_radio", "radio", show=False),
+        Binding("M", "edit_album_tags", "etiquetas", show=False),
         Binding("q", "quit", "quit"),
     ]
     STATIC_BINDINGS = tuple(BINDINGS)
@@ -673,6 +694,7 @@ class TheIAPlayerApp(KitApp):
                 "recently-played": ("Escuchadas recientemente", "Biblioteca", "Historial reciente de reproducción"),
                 "most-played": ("Más escuchadas", "Biblioteca", "Canciones con mayor número de reproducciones"),
                 "starred": ("Favoritas con estrella", "Biblioteca", "Canciones marcadas con estrella"),
+                "radio": ("Radio por internet", "Streaming", "Emisoras configuradas en Navidrome"),
                 "shuffle-all": ("Mezclar todo", "Reproducción", "Mezcla aleatoria de toda la biblioteca"),
             }
 
@@ -683,6 +705,8 @@ class TheIAPlayerApp(KitApp):
                     glyph, color = "🏠", palette.peach
                 elif view_id == "starred":
                     glyph, color = icons.STAR, palette.yellow
+                elif view_id == "radio":
+                    glyph, color = "📻", palette.blue
                 elif view_id == "shuffle-all":
                     glyph, color = "◍", palette.peach
                 row.append(f"{glyph} ", style=color)
@@ -1043,14 +1067,19 @@ class TheIAPlayerApp(KitApp):
         current_song = self.queue.current
         album_id = current_song.album_id if (current_song and current_song.album_id) else None
         album_name = current_song.album if (current_song and current_song.album) else None
-        artist_name = current_song.artist if (current_song and current_song.artist) else None
+        artist_hint = (
+            (getattr(current_song, "album_artist", "") or current_song.artist)
+            if current_song
+            else None
+        )
 
+        album_list: list[Album] = []
         if not album_id:
             album_list = await self.client.get_album_list("recent", size=30)
             if not album_list:
                 return []
             selected = random.Random(time.strftime("%Y-%m-%d")).choice(album_list)
-            album_id, album_name, artist_name = selected.id, selected.name, selected.artist
+            album_id, album_name, artist_hint = selected.id, selected.name, selected.artist
 
         cached_album = self.dirs.read_cache(f"home-album-{album_id}")
         if cached_album and cached_album.get("songs"):
@@ -1060,13 +1089,14 @@ class TheIAPlayerApp(KitApp):
             if songs:
                 self.dirs.write_cache(f"home-album-{album_id}", {"songs": [s.to_dict() for s in songs]})
 
+        artist_name = resolve_album_artist(artist_hint, songs)
         self._current_spotlight_album_id = album_id
         cached = self._read_spotlight(album_id)
         if not cached:
             first_song = songs[0] if songs else None
             cached = {
                 "album": album_name or (first_song.album if first_song else "N/A"),
-                "artist": artist_name or (first_song.artist if first_song else "N/A"),
+                "artist": artist_name,
                 "year": str(first_song.year) if (first_song and first_song.year) else "N/A",
                 "label": "N/A",
                 "genre": first_song.genre if (first_song and first_song.genre) else "N/A",
@@ -1074,6 +1104,21 @@ class TheIAPlayerApp(KitApp):
                 "status": "pending",
             }
             self._write_spotlight(album_id, cached)
+
+        # Selección diaria (3–5 álbumes con reseña) usando caché existente sin bloquear el arranque
+        if not album_list:
+            raw_cached_albums = self.dirs.read_cache("albums-albums-all")
+            if isinstance(raw_cached_albums, dict) and raw_cached_albums.get("albums"):
+                album_list = [Album.from_dict(a) for a in raw_cached_albums["albums"]]
+        if album_list:
+            raw_songs = self.dirs.read_cache("all-songs")
+            all_songs = [Song.from_dict(s) for s in raw_songs["songs"]] if (isinstance(raw_songs, dict) and raw_songs.get("songs")) else songs
+            daily = libfeat.select_daily_albums(album_list, all_songs, self._read_spotlight, limit=5)
+            self._daily_selection = daily
+            self._daily_albums = [d["album"] for d in daily if d.get("album") is not None]
+        else:
+            self._daily_selection = []
+            self._daily_albums = []
 
         self._current_spotlight_text = str(cached.get("trivia") or "")
         if self._should_fetch_spotlight(cached) and get_gemini_api_key():
@@ -1160,11 +1205,7 @@ class TheIAPlayerApp(KitApp):
             loop = asyncio.get_running_loop()
             data = await loop.run_in_executor(None, _run_gemini_spotlight_query, album_name, artist_name)
             if data:
-                base = existing or {}
-                for k in ("album", "artist", "year", "label", "genre", "producer", "composers", "key_musicians"):
-                    if not data.get(k) or data.get(k) == "N/A":
-                        data[k] = base.get(k, "N/A")
-                data["status"] = "cached"
+                data = merge_spotlight_preserving_existing(existing, data)
                 self._write_spotlight(album_id, data)
                 if getattr(self, "_current_spotlight_album_id", None) == album_id:
                     self._current_spotlight_text = str(data.get("trivia") or "")
@@ -1195,7 +1236,9 @@ class TheIAPlayerApp(KitApp):
                 seen.add(song.album_id)
                 cached = self._read_spotlight(song.album_id)
                 if self._should_fetch_spotlight(cached):
-                    self._prefetch_single_spotlight_async(song.album_id, song.album or "N/A", song.artist or "N/A")
+                    album_songs = [s for s in self.queue.songs if s.album_id == song.album_id]
+                    alb_artist = resolve_album_artist(getattr(song, "album_artist", "") or song.artist, album_songs)
+                    self._prefetch_single_spotlight_async(song.album_id, song.album or "N/A", alb_artist)
 
     @work(group="spotlight_prefetch")
     async def _prefetch_single_spotlight_async(self, album_id: str, album_name: str, artist_name: str) -> None:
@@ -1208,6 +1251,7 @@ class TheIAPlayerApp(KitApp):
             loop = asyncio.get_running_loop()
             data = await loop.run_in_executor(None, _run_gemini_spotlight_query, album_name, artist_name)
             if data:
+                data = merge_spotlight_preserving_existing(existing, data)
                 self._write_spotlight(album_id, data)
                 if getattr(self, "_current_spotlight_album_id", None) == album_id:
                     self._current_spotlight_text = str(data.get("trivia") or "")
@@ -1326,13 +1370,22 @@ class TheIAPlayerApp(KitApp):
 
         options.append(Option(Text(""), disabled=True))
         options.append(Option(Text("  " + "─" * min(target_width, 140), style=palette.faint), disabled=True))
+        options.extend(build_daily_selection_options(getattr(self, "_daily_selection", []), target_width))
         options.append(Option(Text(""), disabled=True))
         return options
 
     def _get_tracks_options(self) -> list[Option]:
-        if self.view in ALBUM_VIEW_LABELS:
+        if self.view in ALBUM_VIEW_LABELS or self.view == "albums-focus":
             return self._get_album_options()
         options: list[Option] = self._home_spotlight_options() if self.view == "home" else []
+        if self.view.startswith("artist:"):
+            options.extend(build_artist_header_options(
+                getattr(self, "_current_artist_name", ""),
+                getattr(self, "_current_artist_bio", ""),
+                getattr(self, "_current_artist_discography", {}),
+                getattr(self, "_current_artist_similar", []),
+                self._spotlight_panel_width(),
+            ))
         for s in self._songs:
             options.append(self._song_row(s))
         return options
@@ -1418,11 +1471,19 @@ class TheIAPlayerApp(KitApp):
         self._current_artist_name = artist.name
         self._current_artist_albums = []
         self._current_artist_songs = []
+        self._current_artist_bio = ""
+        self._current_artist_similar = []
+        self._current_artist_discography = {}
         cache_key = f"artist-songs-{artist.id}"
         cached = self.dirs.read_cache(cache_key)
         if cached:
             self._current_artist_songs = [Song.from_dict(s) for s in cached.get("songs", [])]
             self._current_artist_albums = [Album.from_dict(a) for a in cached.get("albums", [])]
+            self._current_artist_bio = str(cached.get("bio") or "")
+            self._current_artist_similar = list(cached.get("similar") or [])
+            self._current_artist_discography = libfeat.categorize_artist_discography(
+                self._current_artist_albums, artist.name, all_songs=self._current_artist_songs,
+            )
             self._filter_and_show_artist_songs()
         try:
             albums = await self.client.get_artist_albums(artist.id)
@@ -1446,11 +1507,33 @@ class TheIAPlayerApp(KitApp):
             except Exception:
                 pass
 
+        bio = ""
+        similar: list[dict[str, Any]] = []
+        if hasattr(self.client, "get_artist_info2"):
+            try:
+                info = await self.client.get_artist_info2(artist.id)
+                bio = str(info.get("biography") or "")
+                similar = list(info.get("similar_artists") or [])
+            except Exception as exc:
+                _LOG.debug("[artist] get_artist_info2 falló: %s", exc)
+        if not bio:
+            try:
+                bio = await libfeat.fetch_wikipedia_es_bio(artist.name)
+            except Exception as exc:
+                _LOG.debug("[artist] wikipedia es falló: %s", exc)
+
         self._current_artist_albums = albums
         self._current_artist_songs = songs
+        self._current_artist_bio = bio
+        self._current_artist_similar = similar
+        self._current_artist_discography = libfeat.categorize_artist_discography(
+            albums, artist.name, all_songs=songs,
+        )
         self.dirs.write_cache(cache_key, {
             "songs": [s.to_dict() for s in songs],
-            "albums": [a.to_dict() for a in albums]
+            "albums": [a.to_dict() for a in albums],
+            "bio": bio,
+            "similar": similar,
         })
         self._filter_and_show_artist_songs()
         self.query_one("#tracks-list", ClickList).focus()
@@ -1611,8 +1694,24 @@ class TheIAPlayerApp(KitApp):
     @on(OptionList.OptionSelected, "#tracks-list")
     def _track_selected(self, event: OptionList.OptionSelected) -> None:
         oid = event.option.id
+        if oid and oid.startswith("sim:"):
+            parts = oid.split(":", 2)
+            if len(parts) == 3 and parts[2]:
+                sid = parts[1].strip()
+                sname = parts[2]
+                if not sid or sid == "-1":
+                    self.notify(f"El artista similar “{sname}” no está en tu biblioteca", timeout=3)
+                    return
+                self._load_artist_songs(Artist(id=sid, name=sname))
+            return
         if oid and oid.startswith("alb:"):
-            album = next((a for a in self._albums if a.id == oid.split(":", 1)[1]), None)
+            aid = oid.split(":", 1)[1]
+            pool = [
+                *getattr(self, "_albums", []),
+                *getattr(self, "_daily_albums", []),
+                *getattr(self, "_current_artist_albums", []),
+            ]
+            album = next((a for a in pool if a.id == aid), None)
             if album is not None:
                 self._play_album(album)
             return

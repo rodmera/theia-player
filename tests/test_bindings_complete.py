@@ -45,6 +45,13 @@ _ALIASES: dict[str, str] = {
     "theme_pick":           "change_theme",
     "pin_toggle":           "toggle_pin",
     "go_back":              "go_back",
+    "spotlight_modal":      "show_spotlight_modal",
+    "stats":                "show_stats",
+    "signal_path":          "show_signal_path",
+    "focus":                "show_focus",
+    "credits_explorer":     "show_credits_explorer",
+    "radio_from_current":   "start_radio",
+    "album_tags":           "edit_album_tags",
 }
 
 

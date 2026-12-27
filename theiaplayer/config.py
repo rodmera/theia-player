@@ -48,6 +48,13 @@ DEFAULT_KEYBINDS: dict = {
     "quit":                 "q",
     "pin_toggle":           "i",
     "go_back":              "backspace,escape,alt+left",
+    "spotlight_modal":      "C",
+    "stats":                "I",
+    "signal_path":          "Y",
+    "focus":                "F",
+    "credits_explorer":     "K",
+    "radio_from_current":   "o",
+    "album_tags":           "M",
 }
 
 DEFAULT_FILTERS: dict = {
@@ -313,6 +320,13 @@ def build_bindings(keybinds: dict):
         Binding(kb["theme_pick"],           "change_theme",         show=False),
         Binding(kb["pin_toggle"],           "toggle_pin",           show=False),
         Binding(kb["go_back"],              "go_back",              "volver",               show=True),
+        Binding(kb["spotlight_modal"],      "show_spotlight_modal", "reseña",               show=True),
+        Binding(kb["stats"],                "show_stats",           "stats",                show=False),
+        Binding(kb["signal_path"],          "show_signal_path",     "signal path",          show=False),
+        Binding(kb["focus"],                "show_focus",           "focus",                show=True),
+        Binding(kb["credits_explorer"],     "show_credits_explorer","créditos",             show=False),
+        Binding(kb["radio_from_current"],   "start_radio",          "radio",                show=False),
+        Binding(kb["album_tags"],           "edit_album_tags",      "etiquetas",            show=False),
         Binding(kb["help"],                 "help",                 "help"),
         Binding(kb["quit"],                 "quit",                 "quit"),
     ]

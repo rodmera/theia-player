@@ -47,7 +47,11 @@ theiaplayer/anim.py        primitivas de animación: shimmer, smooth_bar, marque
 theiaplayer/widgets.py     ClickList, Logo, Visualizer, NowPlaying (transport animado), QueueList (con hover overlay), SongTooltip (Container overlay flotante — usa _hover_overlay para evitar colisión con Widget._tooltip)
 theiaplayer/nowplaying_mac.py macOS NowPlaying y RemoteCommandCenter nativos (PyObjC)
 theiaplayer/art.py         widget CoverArt, cmyk_to_rgb_safe() + detección de protocolo (kitty/sixel/halfcell)
-theiaplayer/screens.py     onboarding, SearchModal, InputModal, LyricsModal, modales (Roon, Signal Path, EQ, Moods, Album Versions)
+theiaplayer/screens.py     onboarding, SearchModal, InputModal, LyricsModal, AudioDeviceSwitcherModal, PlaylistPickerModal
+theiaplayer/roon_modals.py re-export de modales Roon (`roon_modals_info.py` + `roon_modals_browse.py`)
+theiaplayer/roon_actions.py mixin de acciones Roon (`C`/`I`/`Y`/`F`/`K`/`o`/`M`) + helpers Home/Artista
+theiaplayer/library_features.py etiquetas locales JSON, Focus, discografía, bio Wikipedia ES, stats y Signal Path
+theiaplayer/credits_features.py índice de créditos desde caché Spotlight, colaboradores y selección diaria
 theiaplayer/models.py      dataclasses Song/Album/Artist/Playlist con to_dict/from_dict
 theiaplayer/terminal_probe.py detección Ghostty/Kitty + monkey-patch de query_terminal_support (sixel/tgp) — corre auto al import del paquete
 tools/screenshots.py   generador SVG headless + FakeClient (sin red, sin datos reales)
@@ -110,7 +114,7 @@ desktop_notifications = true
 discord_rich_presence  = false
 discord_app_id         = ""    # discord.com/developers/applications
 
-# [keybinds]  — 34 acciones configurables (ver config.py DEFAULT_KEYBINDS)
+# [keybinds]  — 43 acciones configurables (ver config.py DEFAULT_KEYBINDS; Roon: C, I, Y, F, K, o, M)
 # [filters]   — excluir por título/artista/género/duración/play_count
 # [columns]   — activar/desactivar campos en la fila de cada track
 ```
