@@ -29,7 +29,7 @@ from .credits_features import (
     select_daily_albums,
 )
 from .models import Album, Song
-from .player import choose_audio_driver, resolve_audio_exclusive
+from .signal_path import build_signal_path_info
 
 DEFAULT_TAGS_FILE = Path.home() / ".local/share/theia-player/album_tags.json"
 
@@ -475,71 +475,4 @@ def compute_listening_stats(songs: Sequence[Song], albums: Sequence[Album]) -> d
     }
 
 
-# ── 7. Signal Path ────────────────────────────────────────────────────────────
-
-
-def build_signal_path_info(
-    song: Song | None,
-    player: Any,
-    pcfg: Mapping[str, Any] | None,
-    *,
-    album_rg_db: str = "",
-) -> dict[str, Any]:
-    """Build structured playback Signal Path info for the active track."""
-    cfg = pcfg or {}
-    raw_sr = _attr(song, "sampling_rate", None) if song is not None else None
-    if raw_sr is None and song is not None:
-        raw_sr = _attr(song, "sample_rate", None)
-    raw_bd = _attr(song, "bit_depth", None) if song is not None else None
-
-    rg_mode = str(cfg.get("replaygain", "album") or "no").strip().casefold()
-    try:
-        rg_preamp = float(cfg.get("replaygain_preamp", 0.0) or 0.0)
-    except (TypeError, ValueError):
-        rg_preamp = 0.0
-    try:
-        rg_fallback = float(cfg.get("replaygain_fallback", -6.0) or -6.0)
-    except (TypeError, ValueError):
-        rg_fallback = -6.0
-
-    rg_db = (album_rg_db or "").strip()
-    if rg_mode in ("no", "off", "false", "none", ""):
-        rg_applied = "off"
-    else:
-        rg_applied = rg_db if rg_db else f"fallback {rg_fallback:+.1f} dB"
-
-    audio_driver = choose_audio_driver(cfg.get("audio_driver") or cfg.get("ao")) or "auto"
-    audio_device = "auto"
-    if callable(getter := getattr(player, "get_current_audio_device", None)):
-        try:
-            if isinstance(dev := getter(), str) and dev.strip():
-                audio_device = dev.strip()
-        except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
-            logging.getLogger(__name__).debug("[signal_path] no se pudo leer audio_device: %s", exc)
-
-    req_exclusive = bool(cfg.get("audio_exclusive", False))
-    eff_exclusive = resolve_audio_exclusive(req_exclusive, audio_driver)
-    exclusive_note = (
-        f"Desactivado por {audio_driver}: PipeWire/Pulse es un mezclador compartido "
-        "(audio_exclusive requiere ALSA directo)."
-        if (req_exclusive and not eff_exclusive)
-        else ""
-    )
-
-    return {
-        "format": (song.suffix or "").strip().upper() if song is not None else "",
-        "sample_rate": raw_sr if isinstance(raw_sr, (int, float)) and raw_sr > 0 else None,
-        "bit_depth": raw_bd if isinstance(raw_bd, int) and raw_bd > 0 else None,
-        "bitrate": song.bit_rate if song is not None else None,
-        "replaygain_mode": rg_mode,
-        "replaygain_preamp": rg_preamp,
-        "replaygain_fallback": rg_fallback,
-        "replaygain_applied": rg_applied,
-        "replaygain_album_db": rg_db,
-        "gapless": str(cfg.get("gapless", "yes") or "no").strip(),
-        "audio_driver": audio_driver,
-        "audio_device": audio_device,
-        "audio_exclusive": eff_exclusive,
-        "audio_exclusive_requested": req_exclusive,
-        "audio_exclusive_note": exclusive_note,
-    }
+# ── 7. Signal Path (re-exported from signal_path.py) ──────────────────────────

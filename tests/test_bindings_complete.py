@@ -52,6 +52,9 @@ _ALIASES: dict[str, str] = {
     "credits_explorer":     "show_credits_explorer",
     "radio_from_current":   "start_radio",
     "album_tags":           "edit_album_tags",
+    "headphone_eq":         "show_eq_modal",
+    "new_releases":         "show_new_releases",
+    "listening_history":    "show_listening_history",
 }
 
 

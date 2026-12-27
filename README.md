@@ -131,11 +131,14 @@ Si deseas empaquetar el reproductor en un **único archivo binario ejecutable de
 | `i` | pin view / highlighted item to favorites (Pins) |
 | `C` | Reseña completa del álbum (booklet_notes, autor, productor, músicos; `1`-`9` salta a colaboradores en biblioteca) |
 | `I` | Estadísticas de escucha (top artistas, álbumes, géneros, reproducciones, favoritos, sin escuchar) |
-| `Y` | Signal Path (formato, sample rate/bit depth, ReplayGain aplicado, gapless, dispositivo) |
+| `Y` | Signal Path (formato, sample rate/bit depth, ReplayGain aplicado, EQ, gapless, dispositivo) |
 | `F` | Focus: filtros combinables por década, género, reproducciones, favoritos, sin escuchar y etiqueta propia (`c` pide confirmación `s/n` antes de limpiar) |
 | `K` | Explorar por productor, compositor o músico desde el caché de Spotlight |
 | `o` | Radio desde el tema, álbum o artista actual (solo biblioteca, con diversidad de artistas) |
 | `M` | Etiquetas propias por álbum (JSON local en `~/.local/share/theia-player/album_tags.json`, nunca modifica los FLAC) |
+| `D` | Ecualizador paramétrico por audífono (AutoEq: AKG K371 y Soundcore P40i vía `lavfi` de mpv con preamp negativo; apagado por defecto, estado en `~/.local/share/theia-player/eq_state.json`) |
+| `U` | Novedades de tus artistas vía MusicBrainz (álbumes de estudio y EPs de los últimos ~2 años que no estén en Navidrome; caché local con TTL, también visible en Home) |
+| `H` | Historial por día (línea de tiempo local + Navidrome reciente con opción de retomar un álbum en la pista exacta; también en el sidebar) |
 | `ctrl+d` | Cambiar dispositivo de salida de audio (DAC, BT, parlantes) |
 | `backspace` / `escape` / `alt+left` | Volver a la vista anterior (historial de navegación) |
 | `alt+a` / `alt+s` / `alt+o` | En vista de artista: filtrar álbumes / singles & EPs / todos los lanzamientos |
@@ -151,7 +154,7 @@ Si deseas empaquetar el reproductor en un **único archivo binario ejecutable de
 | `t` / `T` | themes |
 | `L` | letra sincronizada (LRC) de la canción actual |
 | `R` | refrescar biblioteca desde el servidor |
-| `ctrl+p` | Paleta de comandos (incluye radio, reseña, créditos, Focus, stats, Signal Path y etiquetas) |
+| `ctrl+p` | Paleta de comandos (incluye radio, reseña, créditos, Focus, stats, Signal Path, etiquetas, EQ, novedades e historial) |
 | `?` / `q` | ayuda / salir |
 
 ## control remoto CLI e integración multimedia (Wayland / Hyprland / Omarchy)

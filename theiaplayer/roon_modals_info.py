@@ -358,6 +358,17 @@ class SignalPathModal(_ScrollableMixin, ModalScreen[None]):
         excl = bool(p.get("audio_exclusive", False))
         note = str(p.get("audio_exclusive_note") or p.get("status_note") or "").strip()
 
+        eq_active = bool(p.get("eq_active", False))
+        eq_prof = str(p.get("eq_profile") or "Apagado")
+        eq_pre = p.get("eq_preamp_db")
+        eq_pre_s = f"{float(eq_pre):+.1f} dB" if isinstance(eq_pre, (int, float)) else "0.0 dB"
+        eq_src = str(p.get("eq_source") or "").strip()
+        eq_lines = [("Perfil", eq_prof)]
+        if eq_active:
+            eq_lines.append(("Preamp EQ", eq_pre_s))
+            if eq_src:
+                eq_lines.append(("Fuente", eq_src))
+
         steps = [
             ("1. ORIGEN", palette.blue, [
                 ("Formato", str(p.get("format") or p.get("source_format") or "DESCONOCIDO").upper()),
@@ -369,6 +380,7 @@ class SignalPathModal(_ScrollableMixin, ModalScreen[None]):
                 ("Preamp", f"{pre_s}  ·  Fallback: {fb_s}"),
                 ("Aplicado", ap_s),
             ]),
+            ("2b. ECUALIZADOR (EQ)", palette.blue if eq_active else palette.dim, eq_lines),
             ("3. DRIVER / GAPLESS", palette.lav, [
                 ("Driver", str(p.get("audio_driver") or "auto")),
                 ("Gapless", gp_s),

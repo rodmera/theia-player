@@ -55,6 +55,9 @@ DEFAULT_KEYBINDS: dict = {
     "credits_explorer":     "K",
     "radio_from_current":   "o",
     "album_tags":           "M",
+    "headphone_eq":         "D",
+    "new_releases":         "U",
+    "listening_history":    "H",
 }
 
 DEFAULT_FILTERS: dict = {
@@ -327,6 +330,9 @@ def build_bindings(keybinds: dict):
         Binding(kb["stats"],                "show_stats",           "stats",                show=True),
         Binding(kb["signal_path"],          "show_signal_path",     "signal path",          show=True),
         Binding(kb["album_tags"],           "edit_album_tags",      "etiquetas",            show=True),
+        Binding(kb["headphone_eq"],         "show_eq_modal",        "EQ",                   show=True),
+        Binding(kb["new_releases"],         "show_new_releases",    "novedades",            show=True),
+        Binding(kb["listening_history"],    "show_listening_history", "historial",          show=True),
         Binding(kb["help"],                 "help",                 "ayuda"),
         Binding(kb["quit"],                 "quit",                 "salir"),
     ]

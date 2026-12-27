@@ -12,8 +12,11 @@ just tells you how to get sound on your OS.
 
 from __future__ import annotations
 
+import logging
 import sys
 from typing import Callable
+
+_log = logging.getLogger(__name__)
 
 MPV_AVAILABLE = True
 MPV_ERROR = ""
@@ -57,6 +60,7 @@ class Player:
         self._want_playing = False
         self._closing = False
         self._last_forwarded = -1.0
+        self._af: str = ""
 
         opts: dict = dict(
             video=False,
@@ -222,6 +226,19 @@ class Player:
         except Exception:
             return "auto"
 
+    def set_audio_filters(self, af: str) -> bool:
+        value = str(af or "")
+        try:
+            self._m.af = value
+        except (OSError, RuntimeError, SystemError, ValueError, AttributeError) as exc:
+            _log.warning("No se pudo aplicar filtro de audio mpv (%r): %s", value, exc)
+            return False
+        self._af = value
+        return True
+
+    def get_audio_filters(self) -> str:
+        return self._af
+
     def terminate(self) -> None:
         self._closing = True  # observers go quiet before the core dies
         self._want_playing = False
@@ -241,7 +258,7 @@ class NullPlayer:
     muted = False
 
     def __init__(self, *a, **kw) -> None:
-        pass
+        self._af: str = ""
 
     def play(self, url: str, start: float = 0.0) -> None:
         pass
@@ -275,6 +292,13 @@ class NullPlayer:
 
     def get_current_audio_device(self) -> str:
         return "auto"
+
+    def set_audio_filters(self, af: str) -> bool:
+        self._af = str(af or "")
+        return True
+
+    def get_audio_filters(self) -> str:
+        return self._af
 
     def terminate(self) -> None:
         pass

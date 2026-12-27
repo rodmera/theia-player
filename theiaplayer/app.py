@@ -35,7 +35,15 @@ from ricekit.modals import HelpModal
 from ricekit.storage import AppDirs
 from ricekit.widgets import NavList, Splitter
 
-from theiaplayer import anim, config as playerconfig, library_features as libfeat, mpris as mprismod, player as playermod
+from theiaplayer import (
+    anim,
+    config as playerconfig,
+    history_features as histfeat,
+    library_features as libfeat,
+    mpris as mprismod,
+    new_releases as relfeat,
+    player as playermod,
+)
 from theiaplayer.api import SubsonicClient, SubsonicError
 from theiaplayer.art import CoverArt
 from theiaplayer.models import Album, Artist, Playlist, Song
@@ -55,6 +63,7 @@ VIEWS = [
     ("all-songs", "all tracks"),
     ("newest", "recently added"),
     ("recent", "recently played"),
+    ("history", "historial"),
     ("frequent", "most played"),
     ("starred", "starred"),
     ("radio", "internet radio"),
@@ -120,8 +129,11 @@ HELP_SECTIONS = [
             ("K", "créditos: explorar por productor / compositor / músico"),
             ("F", "Focus: filtros combinables de álbumes"),
             ("I", "stats: estadísticas de escucha"),
-            ("Y", "Signal Path (formato, ReplayGain, gapless, salida)"),
+            ("Y", "Signal Path (formato, ReplayGain, EQ, gapless, salida)"),
             ("M", "etiquetas propias del álbum (JSON local)"),
+            ("D", "ecualizador por audífono (AKG K371 / Soundcore P40i)"),
+            ("U", "novedades de tus artistas (MusicBrainz)"),
+            ("H", "historial por día (retomar álbum en pista exacta)"),
             ("L", "show / scroll lyrics of current track"),
             ("S", "create share link (copies to clipboard)"),
             ("R", "refresh from server"),
@@ -329,6 +341,9 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         Binding("I", "show_stats", "stats", show=True),
         Binding("Y", "show_signal_path", "signal path", show=True),
         Binding("M", "edit_album_tags", "etiquetas", show=True),
+        Binding("D", "show_eq_modal", "EQ", show=True),
+        Binding("U", "show_new_releases", "novedades", show=True),
+        Binding("H", "show_listening_history", "historial", show=True),
         Binding("q", "quit", "salir"),
     ]
     STATIC_BINDINGS = tuple(BINDINGS)
@@ -493,6 +508,21 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
             "Editar etiquetas locales del álbum actual",
             self.action_edit_album_tags,
         )
+        yield SystemCommand(
+            "Ecualizador por audífono (D)",
+            "Elegir perfil paramétrico AutoEq (AKG K371 / Soundcore P40i / Off)",
+            self.action_show_eq_modal,
+        )
+        yield SystemCommand(
+            "Novedades de tus artistas (U)",
+            "Álbumes y EPs nuevos de tus artistas vía MusicBrainz",
+            self.action_show_new_releases,
+        )
+        yield SystemCommand(
+            "Historial por día (H)",
+            "Línea de tiempo diaria con opción de retomar álbum",
+            self.action_show_listening_history,
+        )
 
     def on_mount(self) -> None:
         self._loop = asyncio.get_running_loop()  # for mpv-thread callbacks
@@ -535,6 +565,7 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         saved_vol = int(state.get("volume", default_vol if default_vol >= 0 else 80))
         saved_vol = round(saved_vol / 5) * 5
         self.player.set_volume(saved_vol)
+        self._apply_eq_profile(self._get_eq_store().get_profile_id(), persist=False)
         
         mpris_callbacks = {
             "play": lambda: self._loop.call_soon_threadsafe(self.action_play),
@@ -1422,7 +1453,20 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
     def _get_tracks_options(self) -> list[Option]:
         if self.view in ALBUM_VIEW_LABELS or self.view == "albums-focus":
             return self._get_album_options()
+        if self.view == "history":
+            return histfeat.build_history_options(
+                getattr(self, "_history_grouped", []),
+                self._spotlight_panel_width(),
+            )
         options: list[Option] = self._home_spotlight_options() if self.view == "home" else []
+        if self.view == "home":
+            options.extend(
+                relfeat.build_home_new_releases_options(
+                    getattr(self, "_new_releases", []),
+                    self._spotlight_panel_width(),
+                    loading=bool(getattr(self, "_new_releases_loading", False)),
+                )
+            )
         if self.view.startswith("artist:"):
             options.extend(build_artist_header_options(
                 getattr(self, "_current_artist_name", ""),
@@ -1451,6 +1495,11 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         if view_id in ALBUM_VIEW_LABELS:
             await self._load_albums_view(view_id)
             return
+        if view_id == "history":
+            await self._load_history_view()
+            return
+        if view_id == "home" and getattr(self, "is_running", False) and not getattr(self, "_new_releases_loaded", False) and not getattr(self, "_new_releases_loading", False):
+            self._load_new_releases_async()
 
         cache_map = {
             "home": "home",
@@ -1724,7 +1773,7 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         if self.player is not None and self.player.active:
             return  # while playing, the cover belongs to the current song
         # Only change cover art on highlight if the tracks list actually has focus
-        if not self.query_one("#tracks-list").has_focus:
+        if not event.option_list.has_focus:
             return
         oid = event.option.id
         if oid and oid.startswith("alb:"):
@@ -1739,6 +1788,15 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
     @on(OptionList.OptionSelected, "#tracks-list")
     def _track_selected(self, event: OptionList.OptionSelected) -> None:
         oid = event.option.id
+        if oid and oid.startswith("hist:"):
+            row_map = getattr(self, "_history_row_map", {}) or {}
+            target = row_map.get(oid)
+            if target is not None and target[0]:
+                self._resume_album_from_history(target[0], target[1])
+            return
+        if oid and oid.startswith("newrel:"):
+            self.action_show_new_releases()
+            return
         if oid and oid.startswith("sim:"):
             parts = oid.split(":", 2)
             if len(parts) == 3 and parts[2]:
@@ -1830,6 +1888,7 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         now.set_progress(resume_at, song.duration)
         self._scrobbled = False
         self._scrobble(song.id, False)
+        self._record_listening_history(song)
         if song.cover_art:
             self._load_art(song.cover_art, f"song-{song.id}")
         if song.album_id and song.album_id != getattr(self, "_current_spotlight_album_id", None):

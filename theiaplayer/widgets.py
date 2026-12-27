@@ -214,6 +214,10 @@ class NowPlaying(Static):
         if not getattr(self.app, "_notify_on", True):
             right.append("  [Silent]", style="bold " + palette.peach)
 
+        eq_short = str(getattr(self.app, "_eq_profile_short", "") or "").strip()
+        if eq_short:
+            right.append(f"  [EQ: {eq_short}]", style=f"bold {palette.blue}")
+
         if self.song is not None:
             s = self.song
             suffix = (s.suffix or "").lower()
@@ -285,6 +289,9 @@ FOOTER_ESSENTIAL_ACTIONS: frozenset[str] = frozenset(
         "show_stats",
         "show_signal_path",
         "edit_album_tags",
+        "show_eq_modal",
+        "show_new_releases",
+        "show_listening_history",
     }
 )
 

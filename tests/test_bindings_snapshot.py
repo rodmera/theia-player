@@ -69,12 +69,15 @@ def test_all_57ce2ed_bindings_preserved_and_new_roon_keys_distinct():
         "K": "show_credits_explorer",
         "o": "start_radio",
         "M": "edit_album_tags",
+        "D": "show_eq_modal",
+        "U": "show_new_releases",
+        "H": "show_listening_history",
     }
     for key, action in new_keys.items():
         assert actual.get(key) == action
     assert len(set(new_keys)) == len(new_keys)
     # Ninguna tecla nueva debe pisar su par de distinta caja en BINDINGS.
-    for key in ("C", "K", "o", "F", "I", "Y", "M"):
+    for key in ("C", "K", "o", "F", "I", "Y", "M", "D", "U", "H"):
         swapped = key.swapcase()
         assert actual.get(swapped) != new_keys[key]
 

@@ -22,6 +22,7 @@ from theiaplayer.roon_modals import (
     SignalPathModal,
     SpotlightModal,
 )
+from theiaplayer.v29_actions import V29ActionsMixin
 
 _LOG = logging.getLogger(__name__)
 
@@ -159,7 +160,7 @@ def build_daily_selection_options(daily_items: list[dict[str, Any]], width: int)
     return opts
 
 
-class RoonActionsMixin:
+class RoonActionsMixin(V29ActionsMixin):
     """Mixin de acciones Roon para TheIAPlayerApp (evita inflar app.py)."""
 
     def _get_album_tags_store(self) -> libfeat.AlbumTagsStore:
@@ -258,7 +259,8 @@ class RoonActionsMixin:
         if song is None:
             self.notify("Sin pista seleccionada para Signal Path", timeout=3)
             return
-        info = libfeat.build_signal_path_info(song, self.player, self._pcfg)
+        eq_prof = self._get_eq_store().get_profile()
+        info = libfeat.build_signal_path_info(song, self.player, self._pcfg, eq_profile=eq_prof)
         self.push_screen(SignalPathModal(info))
 
     @work(exclusive=True, group="roon_modal")
