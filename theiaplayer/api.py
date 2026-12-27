@@ -160,6 +160,33 @@ class SubsonicClient:
         body = await self._get("getAlbumList2", type=list_type, size=size, offset=offset)
         return [Album.from_api(a) for a in body.get("albumList2", {}).get("album", [])]
 
+    async def get_all_albums(
+        self, list_type: str = "alphabeticalByName", page: int = 500, max_pages: int = 200
+    ) -> list[Album]:
+        """Pagina `getAlbumList2` hasta traer todos los álbumes (>500), con tope y dedupe."""
+        if page <= 0:
+            raise ValueError(f"page debe ser > 0 (recibido {page})")
+        albums: list[Album] = []
+        seen_ids: set[str] = set()
+        for _ in range(max(1, max_pages)):
+            try:
+                batch = await self.get_album_list(list_type, size=page, offset=len(albums))
+            except Exception:
+                if albums:
+                    return albums
+                raise
+            if not batch:
+                break
+            added = 0
+            for alb in batch:
+                if alb.id not in seen_ids:
+                    seen_ids.add(alb.id)
+                    albums.append(alb)
+                    added += 1
+            if len(batch) < page or added == 0:
+                break
+        return albums
+
     async def get_playlists(self) -> list[Playlist]:
         body = await self._get("getPlaylists")
         return [Playlist.from_api(p) for p in body.get("playlists", {}).get("playlist", [])]

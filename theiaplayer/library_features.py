@@ -33,10 +33,15 @@ from .player import choose_audio_driver, resolve_audio_exclusive
 
 DEFAULT_TAGS_FILE = Path.home() / ".local/share/theia-player/album_tags.json"
 
-_EP_TITLE_RE = re.compile(r"\b(?:ep|single)\b", re.IGNORECASE)
+_EP_TITLE_RE = re.compile(r"\b(?:ep|single)\b|(?<![\w.])e\.p\.(?![\w.])", re.IGNORECASE)
+_EP_TYPE_RE = re.compile(r"\b(?:eps?|singles?)\b|(?<![\w.])e\.p\.(?![\w.])", re.IGNORECASE)
 _COMPILATION_TITLE_RE = re.compile(
     r"\b(?:greatest\s+hits|best\s+of|anthology|soundtrack|ost|live|en\s+vivo|"
     r"compilation|compilado|collection|essentials)\b",
+    re.IGNORECASE,
+)
+_COMPILATION_TYPE_RE = re.compile(
+    r"\b(?:compilations?|greatest|best|anthology|soundtracks?|live)\b",
     re.IGNORECASE,
 )
 _WIKI_USER_AGENT = "theia-player/2.7 (https://github.com/rodmera/theia-player)"
@@ -382,12 +387,9 @@ def categorize_artist_discography(
             not album_artist and target and album.id in song_artists and target not in song_artists[album.id]
         ):
             buckets["appearances"].append(album)
-        elif any(tok in rel_type for tok in ("ep", "single")) or _EP_TITLE_RE.search(title):
+        elif _EP_TYPE_RE.search(rel_type) or _EP_TITLE_RE.search(title):
             buckets["eps"].append(album)
-        elif any(
-            tok in rel_type
-            for tok in ("compilation", "greatest", "best", "anthology", "soundtrack", "live")
-        ) or _COMPILATION_TITLE_RE.search(title):
+        elif _COMPILATION_TYPE_RE.search(rel_type) or _COMPILATION_TITLE_RE.search(title):
             buckets["compilations"].append(album)
         else:
             buckets["albums"].append(album)

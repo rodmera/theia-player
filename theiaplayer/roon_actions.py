@@ -176,7 +176,10 @@ class RoonActionsMixin:
         if self.client is None:
             return []
         try:
-            albums = await self.client.get_album_list("alphabeticalByName", size=500)
+            if hasattr(self.client, "get_all_albums"):
+                albums = await self.client.get_all_albums("alphabeticalByName", page=500)
+            else:
+                albums = await self.client.get_album_list("alphabeticalByName", size=500)
         except Exception as exc:
             _LOG.debug("[roon] get_album_list falló: %s", exc)
             return []
@@ -325,9 +328,17 @@ class RoonActionsMixin:
         except Exception as exc:
             _LOG.debug("[radio] get_similar_songs falló: %s", exc)
         if not tracks:
+            from theiaplayer.credits_features import _normalize_text, _split_genres
+
             all_songs = await self._load_all_songs_cached()
-            genre_l = (song.genre or "").strip().lower()
-            tracks = [s for s in all_songs if genre_l and genre_l in (s.genre or "").lower()] or list(all_songs)
+            seed_genres = {norm for g in _split_genres(song.genre) if (norm := _normalize_text(g))}
+            if seed_genres:
+                tracks = [
+                    s for s in all_songs
+                    if seed_genres & {norm for g in _split_genres(s.genre) if (norm := _normalize_text(g))}
+                ]
+            if not tracks:
+                tracks = list(all_songs)
         if not tracks:
             self.notify("No se encontraron temas similares en tu biblioteca", timeout=3)
             return
