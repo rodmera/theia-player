@@ -8,10 +8,16 @@ switch restyles every animation live.
 
 from __future__ import annotations
 
+from collections import defaultdict
+from dataclasses import dataclass
 import math
+from typing import Any
 
+from rich.cells import cell_len
 from rich.text import Text
-from textual.widgets import Static
+from textual.containers import Horizontal
+from textual.widgets import Footer, Static
+from textual.widgets._footer import FooterKey
 
 from ricekit import icons, palette
 from ricekit.widgets import NavList
@@ -264,3 +270,225 @@ class NowPlaying(Static):
                 else:
                     self.app.action_cycle_repeat()
                 return
+
+
+FOOTER_ESSENTIAL_ACTIONS: frozenset[str] = frozenset(
+    {
+        "play_pause",
+        "next_track",
+        "search",
+        "help",
+        "start_radio",
+        "show_spotlight_modal",
+        "show_credits_explorer",
+        "show_focus",
+        "show_stats",
+        "show_signal_path",
+        "edit_album_tags",
+    }
+)
+
+FOOTER_SECONDARY_ACTIONS: frozenset[str] = frozenset(
+    {
+        "switch_audio_device",
+        "go_back",
+        "quit",
+    }
+)
+
+
+@dataclass(frozen=True)
+class FooterItem:
+    key: str
+    key_display: str
+    description: str
+    action: str
+    disabled: bool
+    tooltip: str
+    width: int
+    priority: int
+
+
+def _footer_item_priority(action: str) -> int:
+    if action in FOOTER_ESSENTIAL_ACTIONS:
+        return 0
+    if action in FOOTER_SECONDARY_ACTIONS:
+        return 2
+    return 1
+
+
+def _footer_key_slot_width(key_display: str, description: str, compact: bool = True) -> int:
+    desc_w = (1 + cell_len(description)) if description else 0
+    pad = 0 if compact else 3
+    return cell_len(key_display) + desc_w + pad + 1
+
+
+def _greedy_pack_rows(
+    items: list[FooterItem],
+    available_width: int,
+    palette_width: int,
+    max_rows: int,
+) -> tuple[list[list[FooterItem]], bool]:
+    rows: list[list[FooterItem]] = [[]]
+    used = 0
+    for item in items:
+        row_budget = max(0, available_width - palette_width) if len(rows) == 1 else available_width
+        if used + item.width <= row_budget:
+            rows[-1].append(item)
+            used += item.width
+        elif len(rows) < max_rows and item.width <= available_width:
+            rows.append([item])
+            used = item.width
+        else:
+            return rows, True
+    # Preserve an empty row 0 when later rows exist so ^p stays alone on row 0
+    # without promoting row 1 into row 0's reduced palette budget.
+    return (rows if any(rows) else []), False
+
+
+def pack_footer_rows(
+    items: list[FooterItem],
+    available_width: int,
+    palette_width: int = 0,
+    max_rows: int = 2,
+) -> list[list[FooterItem]]:
+    """Pack footer items into up to ``max_rows`` rows without clipping or overflow.
+
+    When all items do not fit, drops the lowest-priority items first (from the
+    end) while preserving the display order of the surviving items.
+    """
+    if not items or available_width <= 0 or max_rows <= 0:
+        return []
+    rows, overflowed = _greedy_pack_rows(items, available_width, palette_width, max_rows)
+    if not overflowed:
+        return rows
+    remaining = list(items)
+    while remaining:
+        max_prio = max(it.priority for it in remaining)
+        drop_idx = next(
+            i for i in range(len(remaining) - 1, -1, -1) if remaining[i].priority == max_prio
+        )
+        remaining.pop(drop_idx)
+        rows, overflowed = _greedy_pack_rows(remaining, available_width, palette_width, max_rows)
+        if not overflowed:
+            return rows
+    return []
+
+
+class MultiRowFooter(Footer):
+    """Responsive 1-to-2-row compact footer that never clips or overlaps ^p."""
+
+    DEFAULT_CSS = """
+    MultiRowFooter {
+        layout: vertical;
+        height: auto;
+        color: $footer-foreground;
+        background: $footer-background;
+        dock: bottom;
+        scrollbar-size: 0 0;
+    }
+    MultiRowFooter .footer-row {
+        layout: horizontal;
+        width: 100%;
+        height: 1;
+    }
+    MultiRowFooter .footer-spacer {
+        width: 1fr;
+        height: 1;
+    }
+    MultiRowFooter FooterKey {
+        margin-right: 1;
+    }
+    MultiRowFooter FooterKey.-command-palette {
+        dock: none;
+        margin-right: 0;
+        padding-left: 1;
+        padding-right: 1;
+        border-left: vkey $foreground 20%;
+    }
+    """
+
+    def __init__(self, *args: Any, max_rows: int = 2, **kwargs: Any) -> None:
+        kwargs.setdefault("compact", True)
+        super().__init__(*args, **kwargs)
+        self._max_rows = max_rows
+        self._last_width = 0
+
+    def _collect_items(self) -> tuple[list[FooterItem], FooterItem | None]:
+        active_bindings = self.screen.active_bindings
+        seen_actions: defaultdict[str, bool] = defaultdict(bool)
+        items: list[FooterItem] = []
+        for _, binding, enabled, tooltip in active_bindings.values():
+            if not binding.show or seen_actions[binding.action]:
+                continue
+            seen_actions[binding.action] = True
+            key_display = self.app.get_key_display(binding)
+            items.append(
+                FooterItem(
+                    key=binding.key,
+                    key_display=key_display,
+                    description=binding.description,
+                    action=binding.action,
+                    disabled=not enabled,
+                    tooltip=tooltip or binding.description,
+                    width=_footer_key_slot_width(key_display, binding.description, compact=self.compact),
+                    priority=_footer_item_priority(binding.action),
+                )
+            )
+        palette_item: FooterItem | None = None
+        if self.show_command_palette and self.app.ENABLE_COMMAND_PALETTE:
+            entry = active_bindings.get(self.app.COMMAND_PALETTE_BINDING)
+            if entry is not None:
+                _, binding, enabled, tooltip = entry
+                key_display = self.app.get_key_display(binding)
+                desc = "paleta"
+                palette_item = FooterItem(
+                    key=binding.key,
+                    key_display=key_display,
+                    description=desc,
+                    action=binding.action,
+                    disabled=not enabled,
+                    tooltip=tooltip or binding.tooltip or binding.description,
+                    width=cell_len(key_display) + 1 + cell_len(desc) + 3,
+                    priority=-1,
+                )
+        return items, palette_item
+
+    def compose(self):
+        if not self._bindings_ready:
+            return
+        available_width = self.size.width or (self.app.size.width if self.app else 0) or 120
+        self._last_width = available_width
+        items, palette_item = self._collect_items()
+        palette_w = palette_item.width if palette_item is not None else 0
+        rows = pack_footer_rows(items, available_width, palette_w, max_rows=self._max_rows)
+        if not rows and palette_item is not None:
+            rows = [[]]
+        for idx, row_items in enumerate(rows):
+            with Horizontal(classes="footer-row"):
+                for item in row_items:
+                    yield FooterKey(
+                        item.key,
+                        item.key_display,
+                        item.description,
+                        item.action,
+                        disabled=item.disabled,
+                        tooltip=item.tooltip,
+                    ).data_bind(compact=Footer.compact)
+                if idx == 0 and palette_item is not None:
+                    yield Static("", classes="footer-spacer")
+                    yield FooterKey(
+                        palette_item.key,
+                        palette_item.key_display,
+                        palette_item.description,
+                        palette_item.action,
+                        classes="-command-palette",
+                        disabled=palette_item.disabled,
+                        tooltip=palette_item.tooltip,
+                    ).data_bind(compact=Footer.compact)
+
+    def on_resize(self, event) -> None:
+        new_width = event.size.width
+        if new_width > 0 and new_width != self._last_width and self._bindings_ready:
+            self._last_width = new_width
+            self.call_after_refresh(self.recompose)

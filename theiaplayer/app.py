@@ -20,13 +20,14 @@ import random
 import subprocess
 import textwrap
 import time
-from typing import Any
+from typing import Any, Iterable
 
 from rich.text import Text
 from textual import on, work
+from textual.app import SystemCommand
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Footer, OptionList, Static
+from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from ricekit import KitApp, icons, palette
@@ -47,7 +48,7 @@ from theiaplayer.roon_actions import (
     resolve_album_artist,
 )
 from theiaplayer.screens import InputModal, LyricsModal, OnboardingScreen, SearchModal, PlaylistPickerModal
-from theiaplayer.widgets import ClickList, Logo, NowPlaying, PAUSE_GLYPH, PLAY_GLYPH
+from theiaplayer.widgets import ClickList, Logo, MultiRowFooter, NowPlaying, PAUSE_GLYPH, PLAY_GLYPH
 
 VIEWS = [
     ("home", "home"),
@@ -114,12 +115,13 @@ HELP_SECTIONS = [
             ("1-5", "rate track (0 = remove rating)"),
             ("v", "toggle track selection  (a/A/f apply to all selected)"),
             ("e / E", "go to album / artist of highlighted track"),
-            ("C", "reseña completa del álbum (1-9 colaboradores)"),
-            ("F", "Focus: filtros combinables de álbumes"),
-            ("K", "explorar por productor / compositor / músico"),
             ("o", "radio desde tema, álbum o artista (biblioteca)"),
+            ("C", "reseña completa del álbum (1-9 colaboradores)"),
+            ("K", "créditos: explorar por productor / compositor / músico"),
+            ("F", "Focus: filtros combinables de álbumes"),
+            ("I", "stats: estadísticas de escucha"),
+            ("Y", "Signal Path (formato, ReplayGain, gapless, salida)"),
             ("M", "etiquetas propias del álbum (JSON local)"),
-            ("I / Y", "estadísticas de escucha / Signal Path"),
             ("L", "show / scroll lyrics of current track"),
             ("S", "create share link (copies to clipboard)"),
             ("R", "refresh from server"),
@@ -129,6 +131,9 @@ HELP_SECTIONS = [
         "app",
         [
             ("N", "toggle desktop notifications"),
+            ("P", "modo privado (pausa scrobbling)"),
+            ("ctrl+d", "cambiar dispositivo de salida de audio"),
+            ("ctrl+p", "paleta de comandos"),
             ("t", "cycle kit themes"),
             ("T", "theme picker (live preview)"),
             ("?", "this help"),
@@ -280,7 +285,7 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         Binding("space", "play_pause", "play/pause"),
         Binding("n", "next_track", "next"),
         Binding("b", "prev_track", show=False),
-        Binding("slash", "search", "search"),
+        Binding("slash", "search", "buscar"),
         Binding("s", "toggle_shuffle", "shuffle"),
         Binding("r", "cycle_repeat", "repeat"),
         Binding("left", "seek(-5)", show=False),
@@ -305,26 +310,26 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         Binding("h", "focus_panel(-1)", show=False),
         Binding("l", "focus_panel(1)", show=False),
         Binding("R", "refresh", show=False),
-        Binding("t", "cycle_kit_theme", "theme"),
+        Binding("t", "cycle_kit_theme", "tema"),
         Binding("T", "change_theme", show=False),
-        Binding("i", "toggle_pin", "pin to fav", show=True),
-        Binding("question_mark", "help", "help"),
+        Binding("i", "toggle_pin", "pin", show=True),
+        Binding("question_mark", "help", "ayuda"),
         Binding("N", "toggle_notifications", "silent", show=True),
-        Binding("P", "toggle_private_mode", "private", show=True),
-        Binding("L", "show_lyrics", "lyrics", show=True),
-        Binding("ctrl+d", "switch_audio_device", "audio device", show=True),
+        Binding("P", "toggle_private_mode", "privado", show=True),
+        Binding("L", "show_lyrics", "letras", show=True),
+        Binding("ctrl+d", "switch_audio_device", "audio", show=True),
         Binding("backspace,escape,alt+left", "go_back", "volver", show=True),
         Binding("alt+a", "filter_albums", "albums", show=False),
         Binding("alt+s", "filter_singles", "singles/EPs", show=False),
         Binding("alt+o", "filter_all", "all releases", show=False),
+        Binding("o", "start_radio", "radio", show=True),
         Binding("C", "show_spotlight_modal", "reseña", show=True),
-        Binding("I", "show_stats", "stats", show=False),
-        Binding("Y", "show_signal_path", "signal path", show=False),
+        Binding("K", "show_credits_explorer", "créditos", show=True),
         Binding("F", "show_focus", "focus", show=True),
-        Binding("K", "show_credits_explorer", "créditos", show=False),
-        Binding("o", "start_radio", "radio", show=False),
-        Binding("M", "edit_album_tags", "etiquetas", show=False),
-        Binding("q", "quit", "quit"),
+        Binding("I", "show_stats", "stats", show=True),
+        Binding("Y", "show_signal_path", "signal path", show=True),
+        Binding("M", "edit_album_tags", "etiquetas", show=True),
+        Binding("q", "quit", "salir"),
     ]
     STATIC_BINDINGS = tuple(BINDINGS)
 
@@ -447,7 +452,47 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
                 with Vertical(id="queue-panel", classes="panel"):
                     yield ClickList(id="queue-list")
         yield NowPlaying(id="now")
-        yield Footer()
+        yield MultiRowFooter()
+
+    def get_system_commands(self, screen) -> Iterable[SystemCommand]:
+        yield from super().get_system_commands(screen)
+        if isinstance(screen, OnboardingScreen):
+            return
+        yield SystemCommand(
+            "Radio desde biblioteca (o)",
+            "Inicia radio desde el tema, álbum o artista actual",
+            self.action_start_radio,
+        )
+        yield SystemCommand(
+            "Reseña del álbum (C)",
+            "Muestra reseña, créditos y colaboradores del álbum",
+            self.action_show_spotlight_modal,
+        )
+        yield SystemCommand(
+            "Créditos: explorar (K)",
+            "Explorar por productor, compositor o músico",
+            self.action_show_credits_explorer,
+        )
+        yield SystemCommand(
+            "Focus: filtros de álbumes (F)",
+            "Filtros combinables por década, género y etiquetas",
+            self.action_show_focus,
+        )
+        yield SystemCommand(
+            "Stats: estadísticas de escucha (I)",
+            "Top artistas, álbumes, géneros y reproducciones",
+            self.action_show_stats,
+        )
+        yield SystemCommand(
+            "Signal Path (Y)",
+            "Formato, sample rate, ReplayGain, gapless y dispositivo",
+            self.action_show_signal_path,
+        )
+        yield SystemCommand(
+            "Etiquetas del álbum (M)",
+            "Editar etiquetas locales del álbum actual",
+            self.action_edit_album_tags,
+        )
 
     def on_mount(self) -> None:
         self._loop = asyncio.get_running_loop()  # for mpv-thread callbacks

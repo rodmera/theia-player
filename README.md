@@ -118,7 +118,7 @@ Si deseas empaquetar el reproductor en un **único archivo binario ejecutable de
 
 ## keys
 
-`?` shows everything. The ones you'll use constantly:
+`?` shows everything, `ctrl+p` opens the command palette (including `o`, `C`, `K`, `F`, `I`, `Y`, `M`), and the responsive 1-to-2-row footer keeps all primary shortcuts visible without clipping. The ones you'll use constantly:
 
 | | |
 | --- | --- |
@@ -151,6 +151,7 @@ Si deseas empaquetar el reproductor en un **único archivo binario ejecutable de
 | `t` / `T` | themes |
 | `L` | letra sincronizada (LRC) de la canción actual |
 | `R` | refrescar biblioteca desde el servidor |
+| `ctrl+p` | Paleta de comandos (incluye radio, reseña, créditos, Focus, stats, Signal Path y etiquetas) |
 | `?` / `q` | ayuda / salir |
 
 ## control remoto CLI e integración multimedia (Wayland / Hyprland / Omarchy)
@@ -197,7 +198,7 @@ En entornos como **Hyprland** u **Omarchy**, los navegadores basados en Chromium
 
 El proyecto cuenta con dos suites de pruebas para garantizar el funcionamiento y robustez del reproductor:
 
-### 1. Pruebas Unitarias (`pytest`) — 393 tests
+### 1. Pruebas Unitarias (`pytest`) — 434 tests
 
 Para validar la lógica pura del reproductor (cola de reproducción, caché de carátulas, conversión de formatos de color como CMYK, normalización de configuraciones Go-subtui, dataclasses de dominio, contrato de `BINDINGS`, driver de audio, guardas de MPRIS, animaciones, widgets, mock del cliente Subsonic con `httpx.MockTransport`, etc.):
 
