@@ -367,24 +367,45 @@ class MusicBrainzClient:
         if self._owns_client:
             await self._client.aclose()
 
+    @staticmethod
+    def _parse_retry_after(header_val: str, attempt: int) -> float:
+        default_wait = 1.5 * (attempt + 1)
+        cleaned = (header_val or "").strip()
+        if not cleaned:
+            return default_wait
+        try:
+            parsed = float(cleaned)
+        except ValueError:
+            return default_wait
+        if not math.isfinite(parsed):
+            return default_wait
+        return min(5.0, max(0.5, parsed))
+
     async def _get_json(self, path: str, params: Mapping[str, Any]) -> dict[str, Any]:
-        async with self._lock:
-            if self._last_request_at is not None and self.min_interval > 0:
-                elapsed = self._clock() - self._last_request_at
-                remaining = self.min_interval - elapsed
-                if remaining > 0:
-                    await self._sleep(remaining)
-            try:
-                response = await self._client.get(
-                    path,
-                    params=params,
-                    headers={"User-Agent": self.user_agent, "Accept": "application/json"},
-                )
-            finally:
-                self._last_request_at = self._clock()
+        for attempt in range(3):
+            async with self._lock:
+                if self._last_request_at is not None and self.min_interval > 0:
+                    elapsed = self._clock() - self._last_request_at
+                    remaining = self.min_interval - elapsed
+                    if remaining > 0:
+                        await self._sleep(remaining)
+                try:
+                    response = await self._client.get(
+                        path,
+                        params=params,
+                        headers={"User-Agent": self.user_agent, "Accept": "application/json"},
+                    )
+                finally:
+                    self._last_request_at = self._clock()
+                if response.status_code in (429, 503) and attempt < 2:
+                    wait_s = self._parse_retry_after(response.headers.get("Retry-After", ""), attempt)
+                    await self._sleep(wait_s)
+                    self._last_request_at = self._clock()
+                    continue
             response.raise_for_status()
             data = response.json()
             return data if isinstance(data, dict) else {}
+        return {}
 
     async def resolve_artist_mbid(self, artist_name: str) -> str | None:
         cleaned = str(artist_name or "").strip()
