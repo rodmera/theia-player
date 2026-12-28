@@ -170,12 +170,31 @@ class RoonActionsMixin(V29ActionsMixin):
             self._album_tags_store = store
         return store
 
+    @staticmethod
+    def _parse_cached_items(cached: object, field: str, builder) -> list:
+        if not isinstance(cached, dict):
+            return []
+        rows = cached.get(field)
+        if not isinstance(rows, list):
+            return []
+        out = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                out.append(builder(row))
+            except (KeyError, TypeError, ValueError):
+                continue
+        return out
+
     async def _load_all_albums_cached(self) -> list[Album]:
         cached = self.dirs.read_cache("albums-albums-all") if hasattr(self, "dirs") else None
-        if isinstance(cached, dict) and cached.get("albums"):
-            return [Album.from_dict(a) for a in cached["albums"]]
+        cached_albums = self._parse_cached_items(cached, "albums", Album.from_dict)
+        is_legacy_cap = isinstance(cached, dict) and not cached.get("complete") and len(cached_albums) == 500
+        if cached_albums and not (self.client is not None and is_legacy_cap):
+            return cached_albums
         if self.client is None:
-            return []
+            return cached_albums
         try:
             if hasattr(self.client, "get_all_albums"):
                 albums = await self.client.get_all_albums("alphabeticalByName", page=500)
@@ -183,24 +202,30 @@ class RoonActionsMixin(V29ActionsMixin):
                 albums = await self.client.get_album_list("alphabeticalByName", size=500)
         except Exception as exc:
             _LOG.debug("[roon] get_album_list falló: %s", exc)
-            return []
-        if albums and hasattr(self, "dirs"):
-            self.dirs.write_cache("albums-albums-all", {"albums": [a.to_dict() for a in albums]})
+            return cached_albums
+        if not albums:
+            return cached_albums
+        if hasattr(self, "dirs"):
+            self.dirs.write_cache("albums-albums-all", {"albums": [a.to_dict() for a in albums], "complete": True})
         return albums
 
     async def _load_all_songs_cached(self) -> list[Song]:
         cached = self.dirs.read_cache("all-songs") if hasattr(self, "dirs") else None
-        if isinstance(cached, dict) and cached.get("songs"):
-            return [Song.from_dict(s) for s in cached["songs"]]
+        cached_songs = self._parse_cached_items(cached, "songs", Song.from_dict)
+        is_legacy_cap = isinstance(cached, dict) and not cached.get("complete") and len(cached_songs) == 5000
+        if cached_songs and not (self.client is not None and is_legacy_cap):
+            return cached_songs
         if self.client is None:
-            return []
+            return cached_songs
         try:
             songs = await self.client.get_all_songs()
         except Exception as exc:
             _LOG.debug("[roon] get_all_songs falló: %s", exc)
-            return []
-        if songs and hasattr(self, "dirs"):
-            self.dirs.write_cache("all-songs", {"songs": [s.to_dict() for s in songs]})
+            return cached_songs
+        if not songs:
+            return cached_songs
+        if hasattr(self, "dirs"):
+            self.dirs.write_cache("all-songs", {"songs": [s.to_dict() for s in songs], "complete": True})
         return songs
 
     async def _load_all_artists_safe(self) -> list[Artist]:

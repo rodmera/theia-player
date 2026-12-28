@@ -1643,7 +1643,10 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
             self._show_albums(albums, title)
         try:
             list_type = ALBUM_LIST_TYPES.get(view_id, "alphabeticalByName")
-            albums = await self.client.get_album_list(list_type, size=500)
+            if view_id == "albums-all" and hasattr(self.client, "get_all_albums"):
+                albums = await self.client.get_all_albums(list_type, page=500)
+            else:
+                albums = await self.client.get_album_list(list_type, size=500)
         except Exception as e:
             self._connection_trouble(e)
             return

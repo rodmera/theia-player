@@ -270,11 +270,13 @@ class SubsonicClient:
                 songs.extend(result)
         return songs
 
-    async def get_all_songs(self, max_songs: int = 5000) -> list[Song]:
+    async def get_all_songs(self, max_songs: int = 100_000) -> list[Song]:
         """Every song in the library, paged through search3 with the empty
         query (the Navidrome/OpenSubsonic 'list everything' convention)."""
         songs: list[Song] = []
+        seen_keys: set[str] = set()
         page = 500
+        offset = 0
         while len(songs) < max_songs:
             body = await self._get(
                 "search3",
@@ -282,11 +284,28 @@ class SubsonicClient:
                 artistCount=0,
                 albumCount=0,
                 songCount=page,
-                songOffset=len(songs),
+                songOffset=offset,
             )
-            batch = body.get("searchResult3", {}).get("song", [])
-            songs.extend(Song.from_api(s) for s in batch)
-            if len(batch) < page:
+            sr = body.get("searchResult3") if isinstance(body, dict) else None
+            batch = sr.get("song") if isinstance(sr, dict) else None
+            if not isinstance(batch, list) or not batch:
+                break
+            offset += len(batch)
+            added = 0
+            for raw in batch:
+                if not isinstance(raw, dict):
+                    continue
+                try:
+                    song = Song.from_api(raw)
+                except (KeyError, TypeError, ValueError):
+                    continue
+                dedupe_key = song.id or f"{song.title}\x00{song.artist}\x00{song.album}\x00{song.track}"
+                if dedupe_key in seen_keys:
+                    continue
+                seen_keys.add(dedupe_key)
+                songs.append(song)
+                added += 1
+            if len(batch) < page or added == 0:
                 break
         return songs[:max_songs]
 

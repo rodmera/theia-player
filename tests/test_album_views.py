@@ -54,7 +54,7 @@ def test_load_albums_view_is_plain_coroutine():
 async def test_load_albums_view_renders_rows():
     app = _dummy_app()
     app.view = "albums-all"
-    app.client.get_album_list = AsyncMock(return_value=[
+    app.client.get_all_albums = AsyncMock(return_value=[
         Album(id="a1", name="Mezzanine", artist="Massive Attack", year=1998, song_count=22),
     ])
     app.query_one = MagicMock()
