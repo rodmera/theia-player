@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from textual import work
+from textual.app import ScreenStackError
 
 from theiaplayer import (
     eq_features as eqfeat,
@@ -73,6 +74,27 @@ class V29ActionsMixin:
             self._new_releases_cache = cache
         return cache
 
+    def _sync_open_new_releases_modal(self) -> None:
+        """Si NewReleasesModal está abierto en pantalla, actualiza su contenido en vivo."""
+        if not getattr(self, "is_running", False):
+            return
+        try:
+            screen = getattr(self, "screen", None)
+        except ScreenStackError:
+            return
+        if isinstance(screen, NewReleasesModal):
+            screen.update_releases(
+                list(getattr(self, "_new_releases", [])),
+                loading=bool(getattr(self, "_new_releases_loading", False)),
+            )
+
+    @staticmethod
+    def _safe_play_count(val: object) -> int:
+        try:
+            return max(0, int(val or 0))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return 0
+
     @work(exclusive=True, group="new_releases")
     async def _load_new_releases_async(self, *, force_refresh: bool = False) -> None:
         cache = self._get_new_releases_cache()
@@ -84,33 +106,77 @@ class V29ActionsMixin:
                 self._new_releases_loading = False
                 if self.view == "home":
                     self._render_home_spotlight()
+                self._sync_open_new_releases_modal()
                 return
         if self.client is None:
             return
+        run_gen = int(getattr(self, "_new_releases_gen", 0)) + 1
+        self._new_releases_gen = run_gen
         self._new_releases_loading = True
-        if self.view == "home":
+        if getattr(self, "is_running", False) and self.view == "home":
             self._render_home_spotlight()
+        self._sync_open_new_releases_modal()
         try:
             albums = await self._load_all_albums_cached()
             artists_objs = await self._load_all_artists_safe()
-            artist_names = [a.name for a in artists_objs if getattr(a, "name", "").strip()]
-            if not artist_names:
-                artist_names = list({a.artist for a in albums if getattr(a, "artist", "").strip()})
+            plays_by_artist: dict[str, int] = {}
+            load_songs = getattr(self, "_load_all_songs_cached", None)
+            if callable(load_songs):
+                try:
+                    songs_list = await load_songs()
+                except Exception as exc:
+                    _LOG.debug("[new_releases] fallback sin songs para priorizar: %s", exc)
+                    songs_list = []
+                for s in songs_list:
+                    name = str(getattr(s, "artist", None) or "").strip()
+                    if name:
+                        key = name.casefold()
+                        plays_by_artist[key] = plays_by_artist.get(key, 0) + self._safe_play_count(getattr(s, "play_count", 0))
+            albums_by_artist: dict[str, int] = {}
+            for alb in albums:
+                name = str(getattr(alb, "artist", None) or "").strip()
+                if name:
+                    key = name.casefold()
+                    albums_by_artist[key] = albums_by_artist.get(key, 0) + 1
+            seen_norm: set[str] = set()
+            raw_names: list[str] = []
+            for src in artists_objs:
+                nm = str(getattr(src, "name", None) or "").strip()
+                if nm and nm.casefold() not in seen_norm:
+                    seen_norm.add(nm.casefold())
+                    raw_names.append(nm)
+            if not raw_names:
+                for alb in albums:
+                    nm = str(getattr(alb, "artist", None) or "").strip()
+                    if nm and nm.casefold() not in seen_norm:
+                        seen_norm.add(nm.casefold())
+                        raw_names.append(nm)
+            artist_names = sorted(
+                raw_names,
+                key=lambda n: (
+                    -plays_by_artist.get(n.casefold(), 0),
+                    -albums_by_artist.get(n.casefold(), 0),
+                    n.casefold(),
+                ),
+            )
             releases = await relfeat.fetch_new_releases_for_library(
                 artist_names,
                 albums,
                 cache=cache,
                 force_refresh=force_refresh,
             )
-            if releases or cache.load_fresh() is not None:
+            if getattr(self, "_new_releases_gen", 0) == run_gen and (releases or cache.load_fresh() is not None):
                 self._new_releases = releases
                 self._new_releases_loaded = True
         except Exception as exc:
             _LOG.debug("[new_releases] error cargando novedades: %s", exc)
         finally:
-            self._new_releases_loading = False
-            if getattr(self, "is_running", False) and self.view == "home":
-                self._render_home_spotlight()
+            if getattr(self, "_new_releases_gen", 0) == run_gen:
+                self._new_releases_loading = False
+                if getattr(self, "is_running", False):
+                    if self.view == "home":
+                        self._render_home_spotlight()
+                    self._sync_open_new_releases_modal()
 
     def action_show_new_releases(self) -> None:
         releases = list(getattr(self, "_new_releases", []))

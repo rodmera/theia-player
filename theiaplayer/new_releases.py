@@ -512,7 +512,7 @@ async def fetch_new_releases_for_library(
             await client.aclose()
 
     result = _dedupe_and_sort(collected)
-    if failed == 0:
+    if succeeded > 0 and (failed == 0 or succeeded > failed):
         store.save(result, mbids)
     return result
 

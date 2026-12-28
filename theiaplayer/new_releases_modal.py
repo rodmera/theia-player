@@ -8,6 +8,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.widgets import Static
 
@@ -98,3 +99,17 @@ class NewReleasesModal(_ScrollableMixin, ModalScreen[str | None]):
 
     def action_cancel(self) -> None:
         self.dismiss(None)
+
+    def update_releases(
+        self,
+        releases: Sequence[NewRelease] | None,
+        *,
+        loading: bool = False,
+    ) -> None:
+        """Actualiza el contenido del modal en vivo cuando termina la carga asíncrona."""
+        self._releases = list(releases or ())
+        self._loading = loading
+        try:
+            self.query_one("#new-releases-content", Static).update(self._build_content())
+        except NoMatches:
+            return
