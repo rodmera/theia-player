@@ -131,6 +131,7 @@ async def test_load_new_releases_prioritizes_sanitizes_degrades_on_songs_error_a
     assert seen_order == ["Depeche Mode", "Sade", "A-ha"]
     assert host._modal.update_releases.call_args.args[0] == fake_rel
     assert host._modal.update_releases.call_args.kwargs["loading"] is False
+    assert host._modal.update_releases.call_args.kwargs["progress_text"] == ""
 
     # 2. Fallo en _load_all_songs_cached degrada al orden por cantidad de álbumes sin abortar
     host.fail_songs = True
@@ -159,3 +160,101 @@ async def test_load_new_releases_prioritizes_sanitizes_degrades_on_songs_error_a
         await V29ActionsMixin._load_new_releases_async.__wrapped__(host, force_refresh=True)
     host._modal.update_releases.assert_not_called()
     host._render_home_spotlight.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_fetch_new_releases_emits_live_progress_and_respects_max_duration(tmp_path: Path) -> None:
+    modal = NewReleasesModal([], loading=True, progress_text="2/15 · Sade")
+    txt_empty = str(modal._build_content())
+    assert "2/15 · Sade" in txt_empty
+
+    rel = NewRelease(artist="Pet Shop Boys", title="Future", release_date="2026-10-09", release_type="Album")
+    modal.update_releases([rel], loading=True, progress_text="3/15 · Roxy Music")
+    txt_partial = str(modal._build_content())
+    assert "3/15 · Roxy Music" in txt_partial and "Future" in txt_partial
+
+    cache = NewReleasesCache(path=tmp_path / "nr_prog.json")
+    mb = MagicMock()
+    mb.resolve_artist_mbid = AsyncMock(side_effect=["m1", "m2", "m3"])
+    mb.fetch_artist_release_groups = AsyncMock(side_effect=[
+        [{"id": "rg-1", "title": "Nuevo 1", "first-release-date": "2026-09-01", "primary-type": "Album"}],
+        [{"id": "rg-2", "title": "Nuevo 2", "first-release-date": "2026-08-01", "primary-type": "Album"}],
+        [],
+    ])
+    ticks = iter([0.0, 10.0, 60.0])
+    seen: list[tuple[int, int, str, int]] = []
+    res = await fetch_new_releases_for_library(
+        ["A1", "A2", "A3"],
+        [],
+        cache=cache,
+        mb_client=mb,
+        max_duration_s=45.0,
+        clock=lambda: next(ticks, 60.0),
+        on_progress=lambda i, t, name, partial: seen.append((i, t, name, len(partial))),
+        today=date(2026, 12, 27),
+    )
+    assert len(res) == 2 and any(x[0] == 1 and x[3] == 1 for x in seen)
+    assert not any(x[2] == "A3" for x in seen)
+    # Cortado por max_duration_s -> no marca caché parcial como completo/fresco, pero sí persiste MBIDs
+    assert cache.load_fresh() is None
+    assert cache.load_mbids() == {"a1": "m1", "a2": "m2"}
+
+    # Callback on_progress que lanza error no aborta la carga
+    cache2 = NewReleasesCache(path=tmp_path / "nr_cb.json")
+    mb2 = MagicMock()
+    mb2.resolve_artist_mbid = AsyncMock(return_value="m1")
+    mb2.fetch_artist_release_groups = AsyncMock(return_value=[])
+    await fetch_new_releases_for_library(
+        ["A1"], [], cache=cache2, mb_client=mb2,
+        on_progress=lambda *_a: (_ for _ in ()).throw(RuntimeError("ui gone")),
+        today=date(2026, 12, 27),
+    )
+    assert cache2.load_fresh() == []
+
+
+@pytest.mark.asyncio
+async def test_v29_on_progress_callback_updates_modal_ignores_stale_gen_and_respects_shutdown(tmp_path: Path) -> None:
+    class _Host(V29ActionsMixin):
+        def __init__(self) -> None:
+            self.client = MagicMock()
+            self.view = "home"
+            self.is_running = True
+            self._new_releases_cache = NewReleasesCache(path=tmp_path / "nr_cb_v29.json")
+            self._render_home_spotlight = MagicMock()
+            self._modal = MagicMock(spec=NewReleasesModal)
+            self.screen = self._modal
+
+        async def _load_all_albums_cached(self) -> list[Album]:
+            return [Album(id="a1", name="Violator", artist="Depeche Mode")]
+
+        async def _load_all_artists_safe(self) -> list[Artist]:
+            return [Artist(id="1", name="Depeche Mode")]
+
+    host = _Host()
+    partial = [NewRelease(artist="Depeche Mode", title="Live 2026", release_date="2026-11-01", release_type="Album")]
+
+    async def fake_fetch(_artists, _albums, *, on_progress=None, **_kw):
+        assert on_progress is not None
+        # (a) Actualización en vivo con generación vigente
+        on_progress(1, 15, "Depeche Mode", partial)
+        assert host._new_releases_progress == "1/15 · Depeche Mode"
+        assert host._new_releases == partial
+        host._modal.update_releases.assert_called_with(partial, loading=True, progress_text="1/15 · Depeche Mode")
+        # (c) Shutdown: is_running=False no llama update_releases
+        host._modal.update_releases.reset_mock()
+        host.is_running = False
+        on_progress(2, 15, "Sade", partial)
+        host._modal.update_releases.assert_not_called()
+        # (b) Generación vencida: no pisa progreso ni lista ni refresca modal
+        host.is_running = True
+        host._new_releases_gen += 1
+        on_progress(3, 15, "Stale Artist", [])
+        assert host._new_releases_progress == "2/15 · Sade"
+        assert host._new_releases == partial
+        host._modal.update_releases.assert_not_called()
+        return partial
+
+    with patch("theiaplayer.v29_actions.relfeat.fetch_new_releases_for_library", side_effect=fake_fetch):
+        await V29ActionsMixin._load_new_releases_async.__wrapped__(host, force_refresh=True)
+    # Verifica que en (a) sí se invocó update_releases antes de reset_mock
+    assert host._new_releases == partial

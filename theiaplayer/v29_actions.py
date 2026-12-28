@@ -86,6 +86,7 @@ class V29ActionsMixin:
             screen.update_releases(
                 list(getattr(self, "_new_releases", [])),
                 loading=bool(getattr(self, "_new_releases_loading", False)),
+                progress_text=str(getattr(self, "_new_releases_progress", "") or ""),
             )
 
     @staticmethod
@@ -113,6 +114,7 @@ class V29ActionsMixin:
         run_gen = int(getattr(self, "_new_releases_gen", 0)) + 1
         self._new_releases_gen = run_gen
         self._new_releases_loading = True
+        self._new_releases_progress = "iniciando..."
         if getattr(self, "is_running", False) and self.view == "home":
             self._render_home_spotlight()
         self._sync_open_new_releases_modal()
@@ -159,11 +161,21 @@ class V29ActionsMixin:
                     n.casefold(),
                 ),
             )
+            def _on_progress(idx: int, total: int, artist_name: str, partial: list[relfeat.NewRelease]) -> None:
+                if getattr(self, "_new_releases_gen", 0) != run_gen:
+                    return
+                self._new_releases_progress = f"{idx}/{total} · {artist_name}"
+                if partial:
+                    self._new_releases = partial
+                if getattr(self, "is_running", False):
+                    self._sync_open_new_releases_modal()
+
             releases = await relfeat.fetch_new_releases_for_library(
                 artist_names,
                 albums,
                 cache=cache,
                 force_refresh=force_refresh,
+                on_progress=_on_progress,
             )
             if getattr(self, "_new_releases_gen", 0) == run_gen and (releases or cache.load_fresh() is not None):
                 self._new_releases = releases
@@ -173,6 +185,7 @@ class V29ActionsMixin:
         finally:
             if getattr(self, "_new_releases_gen", 0) == run_gen:
                 self._new_releases_loading = False
+                self._new_releases_progress = ""
                 if getattr(self, "is_running", False):
                     if self.view == "home":
                         self._render_home_spotlight()
@@ -188,6 +201,7 @@ class V29ActionsMixin:
             NewReleasesModal(
                 releases,
                 loading=loading,
+                progress_text=str(getattr(self, "_new_releases_progress", "") or ""),
                 on_refresh=self._refresh_new_releases_in_place,
             ),
             self._on_new_releases_modal_result,

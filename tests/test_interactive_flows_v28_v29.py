@@ -120,7 +120,7 @@ def test_new_releases_modal_refresh_stays_open_and_keeps_legacy_dismiss(tmp_path
     modal._loading = False
     modal.action_refresh()
     modal.dismiss.assert_not_called()
-    modal.update_releases.assert_called_once_with([], loading=True)
+    modal.update_releases.assert_called_once_with([], loading=True, progress_text="iniciando...")
     host._load_new_releases_async.assert_called_with(force_refresh=True)
 
     # Callback legacy dismiss("refresh") sigue funcionando si modal se construye sin on_refresh

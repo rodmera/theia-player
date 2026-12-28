@@ -189,142 +189,7 @@ def filter_new_releases(
     return kept
 
 
-class NewReleasesCache:
-    """Atomic JSON cache storing discovered releases and resolved artist MBIDs."""
-
-    def __init__(
-        self,
-        path: Path | None = None,
-        ttl_seconds: float = DEFAULT_CACHE_TTL_S,
-    ) -> None:
-        self.path = Path(path) if path is not None else DEFAULT_RELEASES_CACHE
-        self.ttl_seconds = float(ttl_seconds)
-
-    def _read_raw(self) -> dict[str, Any] | None:
-        if not self.path.exists():
-            return None
-        try:
-            payload = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-            _LOG.warning("[new_releases] cache corrupto o ilegible (%s): %s", self.path, exc)
-            return None
-        if not isinstance(payload, dict):
-            return None
-        return payload
-
-    @contextmanager
-    def _file_lock(self) -> Iterator[None]:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        lock_path = self.path.with_name(f"{self.path.name}.lock")
-        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(lock_path, flags, 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            yield
-        finally:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-            finally:
-                os.close(fd)
-
-    def _write_atomic(self, payload: Mapping[str, Any]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(
-            dir=str(self.path.parent),
-            prefix=f".{self.path.name}.",
-            suffix=".tmp",
-        )
-        tmp_path = Path(tmp_name)
-        replaced = False
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(payload, fh, ensure_ascii=False, indent=2)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp_path, self.path)
-            replaced = True
-        finally:
-            if not replaced:
-                tmp_path.unlink(missing_ok=True)
-
-    def load_fresh(self, now: float | None = None) -> list[NewRelease] | None:
-        payload = self._read_raw()
-        if payload is None:
-            return None
-        try:
-            fetched_at = float(payload["fetched_at"])
-        except (KeyError, TypeError, ValueError):
-            return None
-        if not math.isfinite(fetched_at):
-            return None
-        current = time.time() if now is None else float(now)
-        if not math.isfinite(current):
-            return None
-        age = current - fetched_at
-        if age < 0 or age >= self.ttl_seconds:
-            return None
-        raw_releases = payload.get("releases")
-        if not isinstance(raw_releases, list):
-            return None
-        return [NewRelease.from_dict(item) for item in raw_releases if isinstance(item, Mapping)]
-
-    def load_mbids(self) -> dict[str, str]:
-        payload = self._read_raw()
-        if payload is None:
-            return {}
-        raw_mbids = payload.get("artist_mbids")
-        if not isinstance(raw_mbids, dict):
-            return {}
-        return {
-            str(k): str(v)
-            for k, v in raw_mbids.items()
-            if isinstance(k, str) and isinstance(v, str) and v.strip()
-        }
-
-    def save(
-        self,
-        releases: Sequence[NewRelease],
-        artist_mbids: Mapping[str, str],
-        now: float | None = None,
-    ) -> None:
-        with self._file_lock():
-            existing = self._read_raw() or {}
-            merged_mbids: dict[str, str] = {}
-            if isinstance(existing.get("artist_mbids"), dict):
-                merged_mbids.update(
-                    {str(k): str(v) for k, v in existing["artist_mbids"].items() if isinstance(k, str) and isinstance(v, str) and v.strip()}
-                )
-            merged_mbids.update(
-                {str(k): v for k, v in artist_mbids.items() if isinstance(k, str) and isinstance(v, str) and v.strip()}
-            )
-            payload = {
-                "fetched_at": time.time() if now is None else float(now),
-                "artist_mbids": merged_mbids,
-                "releases": [rel.to_dict() for rel in releases],
-            }
-            self._write_atomic(payload)
-
-    def save_mbids_checkpoint(self, artist_mbids: Mapping[str, str]) -> None:
-        """Persist resolved artist MBIDs without marking releases cache as fresh."""
-        if not artist_mbids:
-            return
-        with self._file_lock():
-            existing = self._read_raw() or {}
-            merged_mbids: dict[str, str] = {}
-            if isinstance(existing.get("artist_mbids"), dict):
-                merged_mbids.update(
-                    {str(k): str(v) for k, v in existing["artist_mbids"].items() if isinstance(k, str) and isinstance(v, str) and v.strip()}
-                )
-            merged_mbids.update(
-                {str(k): v for k, v in artist_mbids.items() if isinstance(k, str) and isinstance(v, str) and v.strip()}
-            )
-            payload: dict[str, Any] = {
-                "artist_mbids": merged_mbids,
-                "releases": existing.get("releases") if isinstance(existing.get("releases"), list) else [],
-            }
-            if "fetched_at" in existing:
-                payload["fetched_at"] = existing["fetched_at"]
-            self._write_atomic(payload)
+from theiaplayer.new_releases_cache import DEFAULT_CACHE_TTL_S, DEFAULT_RELEASES_CACHE, NewReleasesCache  # noqa: E402, F401
 
 
 class MusicBrainzClient:
@@ -484,7 +349,10 @@ async def fetch_new_releases_for_library(
     *,
     cache: NewReleasesCache | None = None,
     mb_client: MusicBrainzClient | None = None,
-    max_artists: int = 25,
+    max_artists: int = 15,
+    max_duration_s: float | None = 45.0,
+    on_progress: Callable[[int, int, str, list[NewRelease]], None] | None = None,
+    clock: Callable[[], float] = time.monotonic,
     force_refresh: bool = False,
     today: date | None = None,
 ) -> list[NewRelease]:
@@ -497,14 +365,27 @@ async def fetch_new_releases_for_library(
 
     mbids = store.load_mbids()
     targets = _select_library_artists(artists, max(0, max_artists))
+    total_targets = len(targets)
     collected: list[NewRelease] = []
     succeeded = 0
     failed = 0
+    timed_out = False
+    started_at = clock()
     new_mbids: dict[str, str] = {}
     owns_client = mb_client is None
     client = mb_client or MusicBrainzClient()
     try:
-        for artist_name in targets:
+        for idx, artist_name in enumerate(targets, 1):
+            if idx > 1 and max_duration_s is not None and max_duration_s > 0:
+                if (clock() - started_at) >= max_duration_s:
+                    timed_out = True
+                    _LOG.debug("[new_releases] corte por tope %.1fs tras %d/%d artistas", max_duration_s, idx - 1, total_targets)
+                    break
+            if on_progress is not None:
+                try:
+                    on_progress(idx, total_targets, artist_name, _dedupe_and_sort(collected))
+                except (RuntimeError, ValueError, TypeError) as cb_exc:
+                    _LOG.debug("[new_releases] error en on_progress: %s", cb_exc)
             norm = _normalize_artist(artist_name)
             try:
                 mbid = mbids.get(norm)
@@ -519,9 +400,14 @@ async def fetch_new_releases_for_library(
                         store.save_mbids_checkpoint(new_mbids)
                         new_mbids.clear()
                 groups = await client.fetch_artist_release_groups(mbid)
-                collected.extend(
-                    filter_new_releases(artist_name, groups, existing_albums, today=today)
-                )
+                new_items = filter_new_releases(artist_name, groups, existing_albums, today=today)
+                if new_items:
+                    collected.extend(new_items)
+                    if on_progress is not None:
+                        try:
+                            on_progress(idx, total_targets, artist_name, _dedupe_and_sort(collected))
+                        except (RuntimeError, ValueError, TypeError) as cb_exc:
+                            _LOG.debug("[new_releases] error en on_progress: %s", cb_exc)
                 succeeded += 1
             except (httpx.HTTPError, ValueError, OSError) as exc:
                 failed += 1
@@ -533,7 +419,7 @@ async def fetch_new_releases_for_library(
             await client.aclose()
 
     result = _dedupe_and_sort(collected)
-    if succeeded > 0 and (failed == 0 or succeeded > failed):
+    if not timed_out and succeeded > 0 and (failed == 0 or succeeded > failed):
         store.save(result, mbids)
     return result
 
