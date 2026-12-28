@@ -185,14 +185,21 @@ class V29ActionsMixin:
             self._load_new_releases_async()
             loading = True
         self.push_screen(
-            NewReleasesModal(releases, loading=loading),
+            NewReleasesModal(
+                releases,
+                loading=loading,
+                on_refresh=self._refresh_new_releases_in_place,
+            ),
             self._on_new_releases_modal_result,
         )
 
+    def _refresh_new_releases_in_place(self) -> None:
+        self.notify("Actualizando novedades desde MusicBrainz...", timeout=2)
+        self._load_new_releases_async(force_refresh=True)
+
     def _on_new_releases_modal_result(self, result: str | None) -> None:
         if result == "refresh":
-            self.notify("Actualizando novedades desde MusicBrainz...", timeout=2)
-            self._load_new_releases_async(force_refresh=True)
+            self._refresh_new_releases_in_place()
 
     # ── Historial por día + retomar álbum ─────────────────────────────────────
 

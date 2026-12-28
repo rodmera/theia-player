@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from rich.text import Text
 from textual.app import ComposeResult
@@ -48,10 +48,12 @@ class NewReleasesModal(_ScrollableMixin, ModalScreen[str | None]):
         releases: Sequence[NewRelease] | None = None,
         *,
         loading: bool = False,
+        on_refresh: Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
         self._releases = list(releases or ())
         self._loading = loading
+        self._on_refresh = on_refresh
 
     def compose(self) -> ComposeResult:
         with Vertical(id="new-releases-box"):
@@ -95,6 +97,12 @@ class NewReleasesModal(_ScrollableMixin, ModalScreen[str | None]):
         return text
 
     def action_refresh(self) -> None:
+        if self._loading:
+            return
+        if callable(self._on_refresh):
+            self.update_releases(self._releases, loading=True)
+            self._on_refresh()
+            return
         self.dismiss("refresh")
 
     def action_cancel(self) -> None:
