@@ -337,6 +337,19 @@ def test_build_home_new_releases_options_states():
     assert [opt.id for opt in action_opts] == ["newrel:0", "newrel:1"]
     assert "A LA SALA — Khruangbin (2024-04-05) [Album]" in str(action_opts[0].prompt)
     assert "Three EP — Four Tet (2025-02-10) [EP]" in str(action_opts[1].prompt)
+    # Compacto: 1 encabezado + 1 línea por lanzamiento, sin líneas en blanco
+    assert len(opts) == 3
+
+    # Tope limpio cuando hay muchos lanzamientos, con indicación para abrir modal (U)
+    many = [
+        NewRelease(f"Artist {i}", f"Album {i}", "Album", f"2026-01-{i:02d}", mbid=str(i))
+        for i in range(1, 10)
+    ]
+    capped = build_home_new_releases_options(many, width=80, loading=False)
+    capped_actions = [opt for opt in capped if not opt.disabled]
+    assert len(capped_actions) == 5
+    assert len(capped) == 6
+    assert "(5/9 · U más)" in str(capped[0].prompt)
 
 
 @pytest.mark.asyncio

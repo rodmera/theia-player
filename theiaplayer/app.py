@@ -28,7 +28,7 @@ from textual.app import SystemCommand
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.widgets import OptionList, Static
-from textual.widgets.option_list import Option
+from textual.widgets.option_list import Option, OptionDoesNotExist
 
 from ricekit import KitApp, icons, palette
 from ricekit.modals import HelpModal
@@ -741,7 +741,11 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
             if busy:
                 panel.border_subtitle = f"{anim.spinner(int(now._tick))} refreshing"
             elif panel.border_subtitle and "refreshing" in panel.border_subtitle:
-                count = self.query_one("#tracks-list", NavList).option_count
+                count = (
+                    len(self._songs)
+                    if self.view == "home"
+                    else self.query_one("#tracks-list", NavList).option_count
+                )
                 panel.border_subtitle = str(count) if count else None
         except LookupError:
             return  # shutdown race: the timer can fire while widgets unmount
@@ -1391,64 +1395,133 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
             return 72
         return 72
 
-    def _home_spotlight_options(self) -> list[Option]:
-        """Build the pre-poda Album Spotlight header (credits + trivia) for the home view."""
+    @staticmethod
+    def _fmt_spotlight_value(val: Any) -> str:
+        if val is None:
+            return ""
+        if isinstance(val, list):
+            parts: list[str] = []
+            for item in val:
+                if item is None:
+                    continue
+                cleaned = " ".join(str(item).split())
+                if cleaned and cleaned.upper() != "N/A":
+                    parts.append(cleaned)
+            text = ", ".join(parts)
+        else:
+            text = " ".join(str(val).split())
+        return "" if not text or text.upper() == "N/A" else text
+
+    def _get_home_spotlight_state(self) -> tuple[dict[str, Any] | None, str]:
         album_id = getattr(self, "_current_spotlight_album_id", None)
         if not album_id:
-            return []
+            return None, ""
         cached = self._read_spotlight(album_id)
         has_metadata = isinstance(cached, dict) and any(
             cached.get(k) for k in ("album", "artist", "trivia", "text")
         )
-        spotlight_text = getattr(self, "_current_spotlight_text", "")
+        spotlight_text = str(getattr(self, "_current_spotlight_text", "") or "").strip()
         if not has_metadata and not spotlight_text:
+            return None, ""
+        return (cached if has_metadata else None), spotlight_text
+
+    def _home_album_header_options(
+        self,
+        state: tuple[dict[str, Any] | None, str] | None = None,
+    ) -> list[Option]:
+        """Encabezado compacto del álbum actual (1 línea título/meta + 1 línea créditos si hay)."""
+        cached, _ = self._get_home_spotlight_state() if state is None else state
+        if not cached:
             return []
 
-        def _fmt(val: Any, fallback: str = "") -> str:
-            if val is None:
-                return fallback
-            if isinstance(val, list):
-                joined = ", ".join(str(x).strip() for x in val if x is not None and str(x).strip())
-                return joined or fallback
-            text = str(val).strip()
-            return text or fallback
+        album = self._fmt_spotlight_value(cached.get("album"))
+        artist = self._fmt_spotlight_value(cached.get("artist"))
+        meta_parts = [
+            part
+            for part in (
+                self._fmt_spotlight_value(cached.get("year")),
+                self._fmt_spotlight_value(cached.get("label")),
+                self._fmt_spotlight_value(cached.get("genre")),
+            )
+            if part
+        ]
+        if not album and not artist and not meta_parts:
+            return []
+
+        header = Text(no_wrap=True, overflow="ellipsis")
+        header.append("  📌 ", style=f"bold {palette.lav}")
+        if album:
+            header.append(album, style=f"bold {palette.text}")
+        if artist:
+            if album:
+                header.append(" — ", style=palette.dim)
+            header.append(artist, style=palette.sub)
+        if meta_parts:
+            header.append(f" ({' · '.join(meta_parts)})", style=palette.dim)
+
+        options: list[Option] = [Option(header, disabled=True)]
+
+        credit_parts: list[str] = []
+        for label, key in (
+            ("Mezcla", "producer"),
+            ("Autor", "composers"),
+            ("Músicos", "key_musicians"),
+        ):
+            val = self._fmt_spotlight_value(cached.get(key))
+            if val:
+                credit_parts.append(f"{label}: {val}")
+        if credit_parts:
+            credits_line = Text(no_wrap=True, overflow="ellipsis")
+            credits_line.append("     " + " · ".join(credit_parts), style=palette.sub)
+            options.append(Option(credits_line, disabled=True))
+
+        return options
+
+    def _home_spotlight_context_options(
+        self,
+        state: tuple[dict[str, Any] | None, str] | None = None,
+    ) -> list[Option]:
+        """Reseña/contexto compacto del álbum debajo del tracklist (sin bloques vacíos)."""
+        cached, spotlight_text = self._get_home_spotlight_state() if state is None else state
+        if not cached and not spotlight_text:
+            return []
+
+        trivia_raw = (cached.get("trivia") or cached.get("text")) if cached else ""
+        if not trivia_raw:
+            trivia_raw = spotlight_text
+        trivia = (
+            " ".join(str(x).strip() for x in trivia_raw if x is not None and str(x).strip())
+            if isinstance(trivia_raw, list)
+            else str(trivia_raw or "").strip()
+        )
+        if not trivia:
+            return []
 
         target_width = self._spotlight_panel_width()
+        text_style = palette.text if cached else palette.dim
         options: list[Option] = [
-            Option(Text(""), disabled=True),
             Option(Text("  📌 ALBUM SPOTLIGHT", style=f"bold {palette.lav}"), disabled=True),
-            Option(Text(""), disabled=True),
         ]
-        if has_metadata:
-            fields = [
-                ("💿 Álbum:  ", _fmt(cached.get("album"), "N/A"), f"bold {palette.text}", True),
-                ("👤 Artista:", _fmt(cached.get("artist"), "N/A"), f"bold {palette.text}", True),
-                ("📅 Año:    ", _fmt(cached.get("year"), "N/A"), palette.sub, True),
-                ("🏷️ Sello:  ", _fmt(cached.get("label"), "N/A"), palette.sub, True),
-                ("🎸 Género: ", _fmt(cached.get("genre"), "N/A"), palette.sub, True),
-                ("🎛️ Mezcla: ", _fmt(cached.get("producer")), f"bold {palette.text}", False),
-                ("✍️ Autor:  ", _fmt(cached.get("composers")), f"bold {palette.text}", False),
-                ("🎷 Músicos:", _fmt(cached.get("key_musicians")), f"bold {palette.text}", False),
-            ]
-            for label, val, style, always in fields:
-                if always or (val and val != "N/A"):
-                    options.append(Option(Text(f"  {label} {val}", style=style), disabled=True))
-            trivia_raw = cached.get("trivia") or cached.get("text") or spotlight_text or ""
-            trivia = " ".join(str(x) for x in trivia_raw) if isinstance(trivia_raw, list) else str(trivia_raw)
-            if trivia:
-                options.append(Option(Text(""), disabled=True))
-                for line in textwrap.wrap(trivia, width=target_width):
-                    options.append(Option(Text(f"  {line}", style=palette.text), disabled=True))
-        elif spotlight_text:
-            options.append(Option(Text(""), disabled=True))
-            for line in textwrap.wrap(str(spotlight_text), width=target_width):
-                options.append(Option(Text(f"  {line}", style=palette.dim), disabled=True))
-
-        options.append(Option(Text(""), disabled=True))
-        options.append(Option(Text("  " + "─" * min(target_width, 140), style=palette.faint), disabled=True))
-        options.extend(build_daily_selection_options(getattr(self, "_daily_selection", []), target_width))
-        options.append(Option(Text(""), disabled=True))
+        for line in textwrap.wrap(trivia, width=target_width):
+            options.append(Option(Text(f"  {line}", style=text_style), disabled=True))
         return options
+
+    def _home_spotlight_options(self) -> list[Option]:
+        """Build the compact Album Spotlight options (header + context, without blank padding)."""
+        state = self._get_home_spotlight_state()
+        header = self._home_album_header_options(state=state)
+        context = self._home_spotlight_context_options(state=state)
+        if header and context:
+            return [*header, Option(Text(""), disabled=True), *context]
+        return [*header, *context]
+
+    @staticmethod
+    def _append_home_section(options: list[Option], section: list[Option]) -> None:
+        if not section:
+            return
+        if options and str(options[-1].prompt).strip():
+            options.append(Option(Text(""), disabled=True))
+        options.extend(section)
 
     def _get_tracks_options(self) -> list[Option]:
         if self.view in ALBUM_VIEW_LABELS or self.view == "albums-focus":
@@ -1458,15 +1531,30 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
                 getattr(self, "_history_grouped", []),
                 self._spotlight_panel_width(),
             )
-        options: list[Option] = self._home_spotlight_options() if self.view == "home" else []
         if self.view == "home":
-            options.extend(
+            width = self._spotlight_panel_width()
+            spotlight_state = self._get_home_spotlight_state()
+            options: list[Option] = self._home_album_header_options(state=spotlight_state)
+            for s in self._songs:
+                options.append(self._song_row(s))
+            self._append_home_section(
+                options,
+                self._home_spotlight_context_options(state=spotlight_state),
+            )
+            self._append_home_section(
+                options,
+                build_daily_selection_options(getattr(self, "_daily_selection", []), width),
+            )
+            self._append_home_section(
+                options,
                 relfeat.build_home_new_releases_options(
                     getattr(self, "_new_releases", []),
-                    self._spotlight_panel_width(),
+                    width,
                     loading=bool(getattr(self, "_new_releases_loading", False)),
-                )
+                ),
             )
+            return options
+        options = []
         if self.view.startswith("artist:"):
             options.extend(build_artist_header_options(
                 getattr(self, "_current_artist_name", ""),
@@ -1707,24 +1795,50 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         self._render_sidebar()
 
     # ── row rendering ─────────────────────────────────────────────────
+    def _current_playing_song(self) -> Song | None:
+        queue = getattr(self, "queue", None)
+        if queue is not None:
+            return getattr(queue, "current", None)
+        player = getattr(self, "player", None)
+        player_current = getattr(player, "current", None) if player is not None else None
+        if player_current is not None:
+            return player_current
+        return getattr(self, "_now_song", None)
+
+    @staticmethod
+    def _is_current_song(song: Song, current: Song | None) -> bool:
+        if current is None:
+            return False
+        if song.id and current.id:
+            return song.id == current.id
+        return (
+            song.title == current.title
+            and song.artist == current.artist
+            and song.album == current.album
+        )
+
     def _song_row(self, s: Song) -> Option:
-        current = self.queue.current
-        is_current = current is not None and s.id == current.id
-        is_selected = s.id in self._selection
-        cols = self._pcfg.get("columns", playerconfig.DEFAULT_COLUMNS)
+        current = self._current_playing_song()
+        is_current = self._is_current_song(s, current)
+        is_selected = s.id in getattr(self, "_selection", set())
+        cols = getattr(self, "_pcfg", {}).get("columns", playerconfig.DEFAULT_COLUMNS)
         row = Text(no_wrap=True, overflow="ellipsis")
 
         # selection marker or play marker
         if is_selected:
             row.append(" ● ", style=palette.peach)
+        elif is_current:
+            row.append(" ▶ ", style=f"bold {palette.green}")
         else:
-            marker = anim.NOTE_FRAMES[0] if is_current else "·"
-            row.append(f" {marker} ", style=palette.blue if is_current else palette.vfaint)
+            row.append(" · ", style=palette.vfaint)
 
         if cols.get("track_number") and s.track:
-            row.append(f"{s.track:>2d} ", style=palette.vfaint)
+            row.append(
+                f"{s.track:>2d} ",
+                style=f"bold {palette.green}" if is_current else palette.vfaint,
+            )
 
-        row.append(s.title, style=f"bold {palette.blue}" if is_current else palette.text)
+        row.append(s.title, style=f"bold {palette.peach}" if is_current else palette.text)
 
         if s.starred:
             row.append(f" {icons.STAR}", style=palette.yellow)
@@ -1733,10 +1847,10 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
             row.append(f" {'★' * s.rating}", style=palette.yellow)
 
         if cols.get("artist", True):
-            row.append(f"  {s.artist}", style=palette.dim)
+            row.append(f"  {s.artist}", style=f"bold {palette.text}" if is_current else palette.dim)
 
         if cols.get("album") and s.album:
-            row.append(f" · {s.album}", style=palette.faint)
+            row.append(f" · {s.album}", style=palette.sub if is_current else palette.faint)
 
         if cols.get("year") and s.year:
             row.append(f" · {s.year}", style=palette.vfaint)
@@ -1751,9 +1865,14 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
             row.append(f" · {s.play_count}×", style=palette.vfaint)
 
         if cols.get("duration", True):
-            row.append(f" · {anim.fmt_time(s.duration)}", style=palette.vfaint)
+            row.append(f" · {anim.fmt_time(s.duration)}", style=palette.sub if is_current else palette.vfaint)
 
         return Option(row, id=s.id)
+
+    def _tracks_subtitle_count(self, options: list[Option]) -> int:
+        if getattr(self, "view", None) == "home":
+            return len(getattr(self, "_songs", []))
+        return len(options)
 
     def _fill(self, selector: str, options: list[Option], subtitle_of: str | None = None) -> None:
         ol = self.query_one(selector, NavList)
@@ -1763,10 +1882,18 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         ol.add_options(options)
         if options:
             keep = highlighted if highlighted is not None and highlighted < len(options) else 0
+            if options[keep].disabled:
+                first_enabled = next((i for i, opt in enumerate(options) if not opt.disabled), None)
+                keep = first_enabled if first_enabled is not None else keep
             ol.highlighted = keep
         if subtitle_of:
             panel = self.query_one(subtitle_of)
-            panel.border_subtitle = str(len(options)) if options else None
+            count = (
+                self._tracks_subtitle_count(options)
+                if subtitle_of == "#tracks-panel"
+                else len(options)
+            )
+            panel.border_subtitle = str(count) if count else None
         if had_focus:
             ol.focus()
 
@@ -1864,6 +1991,7 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
             self.player.stop()
             now.set_song(None)
             self._render_queue()
+            self._refresh_song_markers()
             if self.mpris is not None:
                 self.mpris.set_stopped()
             return
@@ -1921,8 +2049,8 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         self._check_autoplay()
 
     def _refresh_song_markers(self) -> None:
-        """Re-render the tracks pane so the ♪ marker follows the player."""
-        self._fill("#tracks-list", self._get_tracks_options())
+        """Re-render the tracks pane so the ▶ marker follows the player."""
+        self._fill("#tracks-list", self._get_tracks_options(), "#tracks-panel")
 
     def action_play_pause(self) -> None:
         if self.player.active:
@@ -2576,6 +2704,7 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
             now.set_playing(False)
             now.set_progress(0.0, 0.0)
             self._render_queue()
+            self._refresh_song_markers()
             if self.mpris is not None:
                 self.mpris.set_stopped()
 
@@ -2708,6 +2837,7 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         now.set_song(None)
         now.set_playing(False)
         self._render_queue()
+        self._refresh_song_markers()
         self._persist_queue()
         self.notify("queue cleared", timeout=2)
         if self.mpris is not None:
@@ -2725,11 +2855,21 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
             focused = self.focused
             if focused is not None and focused.id == "tracks-list":
                 ol = self.query_one("#tracks-list", NavList)
-                if ol.highlighted is not None and ol.highlighted < len(self._songs):
-                    return self._songs[ol.highlighted]
+                if ol.highlighted is not None:
+                    if hasattr(ol, "get_option_at_index"):
+                        try:
+                            opt = ol.get_option_at_index(ol.highlighted)
+                        except (IndexError, OptionDoesNotExist):
+                            return None
+                        oid = getattr(opt, "id", None)
+                        if not isinstance(oid, str) or not oid:
+                            return None
+                        return next((s for s in self._songs if s.id == oid), None)
+                    if 0 <= ol.highlighted < len(self._songs):
+                        return self._songs[ol.highlighted]
             elif focused is not None and focused.id == "queue-list":
                 ol = self.query_one("#queue-list", NavList)
-                if ol.highlighted is not None and ol.highlighted < len(self.queue.songs):
+                if ol.highlighted is not None and 0 <= ol.highlighted < len(self.queue.songs):
                     return self.queue.songs[ol.highlighted]
         except Exception:
             pass

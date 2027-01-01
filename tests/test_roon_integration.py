@@ -243,9 +243,15 @@ def test_build_artist_header_and_daily_selection_options():
     assert "alb:e1" in ids
     assert "sim:art-jd:Joy Division" in ids
 
-    daily = [{"album": discography["albums"][0], "category": "reciente", "reason": "Clásico synth-pop"}]
+    daily = [
+        {"album": discography["albums"][0], "category": "reciente", "reason": "Clásico synth-pop"},
+        {"album": discography["eps"][0], "category": "joya", "reason": "Sesión en vivo"},
+    ]
     dopts = build_daily_selection_options(daily, width=60)
-    assert any(o.id == "alb:a1" for o in dopts)
+    # 1 encabezado + 1 línea por álbum (sin línea de motivo extra ni líneas en blanco)
+    assert len(dopts) == 3
+    assert [o.id for o in dopts if not o.disabled] == ["alb:a1", "alb:e1"]
+    assert all("Clásico synth-pop" not in str(o.prompt) for o in dopts)
 
 
 def test_action_start_radio_uses_similar_songs_and_diversity():

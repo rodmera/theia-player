@@ -3,18 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
-import fcntl
-import json
 import logging
 import math
-import os
-from pathlib import Path
 import re
-import tempfile
 import time
 from typing import Any
 
@@ -29,8 +23,6 @@ _LOG = logging.getLogger(__name__)
 
 MUSICBRAINZ_BASE_URL = "https://musicbrainz.org/ws/2"
 MUSICBRAINZ_USER_AGENT = "theia-player/2.9.0 (https://github.com/rodmera/theia-player)"
-DEFAULT_RELEASES_CACHE = Path.home() / ".cache/theia-player/new_releases_cache.json"
-DEFAULT_CACHE_TTL_S = 24 * 3600
 DEFAULT_MIN_INTERVAL_S = 1.05
 DEFAULT_LOOKBACK_DAYS = 730
 DEFAULT_TIMEOUT_S = 10.0
@@ -424,30 +416,36 @@ async def fetch_new_releases_for_library(
     return result
 
 
+HOME_NEW_RELEASES_LIMIT = 5
+
+
 def build_home_new_releases_options(
     releases: Sequence[NewRelease],
     width: int,
     *,
     loading: bool = False,
+    limit: int = HOME_NEW_RELEASES_LIMIT,
 ) -> list[Option]:
-    """Render the Home section listing newly released Albums/EPs."""
+    """Render the compact Home section listing newly released Albums/EPs."""
     if not releases and not loading:
         return []
-    opts: list[Option] = [
-        Option(Text(""), disabled=True),
-        Option(Text("  🆕 NOVEDADES DE TUS ARTISTAS", style=f"bold {palette.peach}"), disabled=True),
-    ]
     if loading and not releases:
-        opts.append(
+        return [
+            Option(Text("  🆕 NOVEDADES DE TUS ARTISTAS", style=f"bold {palette.peach}"), disabled=True),
             Option(
                 Text("     Buscando novedades en MusicBrainz...", style=palette.faint),
                 disabled=True,
-            )
-        )
-        opts.append(Option(Text(""), disabled=True))
-        return opts
+            ),
+        ]
 
-    for idx, rel in enumerate(releases):
+    shown = list(releases[:limit]) if limit and limit > 0 else list(releases)
+    header = Text(no_wrap=True, overflow="ellipsis")
+    header.append("  🆕 NOVEDADES DE TUS ARTISTAS", style=f"bold {palette.peach}")
+    if len(releases) > len(shown):
+        header.append(f"  ({len(shown)}/{len(releases)} · U más)", style=palette.dim)
+    opts: list[Option] = [Option(header, disabled=True)]
+
+    for idx, rel in enumerate(shown):
         row = Text(no_wrap=True, overflow="ellipsis")
         row.append(f"  💿 {rel.title}", style=palette.text)
         if rel.artist:
@@ -457,5 +455,4 @@ def build_home_new_releases_options(
         if rel.release_type:
             row.append(f" [{rel.release_type}]", style=palette.lav)
         opts.append(Option(row, id=f"newrel:{idx}"))
-    opts.append(Option(Text(""), disabled=True))
     return opts

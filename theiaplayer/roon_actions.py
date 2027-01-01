@@ -131,19 +131,15 @@ def build_artist_header_options(
 
 
 def build_daily_selection_options(daily_items: list[dict[str, Any]], width: int) -> list[Option]:
-    """Renderiza bloque de selección diaria (3–5 álbumes con reseña) en Home."""
+    """Renderiza bloque compacto de selección diaria (1 línea por álbum) en Home."""
     if not daily_items:
         return []
-    opts: list[Option] = [
-        Option(Text(""), disabled=True),
-        Option(Text("  🌅 SELECCIÓN DIARIA", style=f"bold {palette.peach}"), disabled=True),
-    ]
+    rows: list[Option] = []
     for item in daily_items:
         alb = item.get("album")
         if alb is None:
             continue
         cat = str(item.get("category") or "").strip()
-        reason = str(item.get("reason") or "").strip()
         row = Text(no_wrap=True, overflow="ellipsis")
         row.append(f"  💿 {alb.name}", style=palette.text)
         if alb.artist:
@@ -151,13 +147,14 @@ def build_daily_selection_options(daily_items: list[dict[str, Any]], width: int)
         if alb.year:
             row.append(f" ({alb.year})", style=palette.faint)
         if cat:
-            row.append(f"  [{cat}]", style=palette.lav)
-        opts.append(Option(row, id=f"alb:{alb.id}"))
-        if reason:
-            short = reason[: max(40, width - 6)]
-            opts.append(Option(Text(f"     {short}", style=palette.faint), disabled=True))
-    opts.append(Option(Text(""), disabled=True))
-    return opts
+            row.append(f" [{cat}]", style=palette.lav)
+        rows.append(Option(row, id=f"alb:{alb.id}"))
+    if not rows:
+        return []
+    return [
+        Option(Text("  🌅 SELECCIÓN DIARIA", style=f"bold {palette.peach}"), disabled=True),
+        *rows,
+    ]
 
 
 class RoonActionsMixin(V29ActionsMixin):

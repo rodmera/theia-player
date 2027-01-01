@@ -137,7 +137,7 @@ Si deseas empaquetar el reproductor en un **único archivo binario ejecutable de
 | `o` | Radio desde el tema, álbum o artista actual (solo biblioteca, con diversidad de artistas) |
 | `M` | Etiquetas propias por álbum (JSON local en `~/.local/share/theia-player/album_tags.json`, nunca modifica los FLAC) |
 | `D` | Ecualizador paramétrico por audífono (AutoEq: AKG K371 y Soundcore P40i vía `lavfi` de mpv con preamp negativo; apagado por defecto, estado en `~/.local/share/theia-player/eq_state.json`) |
-| `U` | Novedades de tus artistas vía MusicBrainz (álbumes de estudio y EPs de los últimos ~2 años que no estén en Navidrome; caché local con TTL, también visible en Home) |
+| `U` | Novedades de tus artistas vía MusicBrainz (álbumes de estudio y EPs de los últimos ~2 años que no estén en Navidrome; caché local con TTL; en Home se muestran las primeras 5 en 1 línea bajo las canciones del álbum) |
 | `H` | Historial por día (línea de tiempo local + Navidrome reciente con opción de retomar un álbum en la pista exacta; también en el sidebar) |
 | `ctrl+d` | Cambiar dispositivo de salida de audio (DAC, BT, parlantes) |
 | `backspace` / `escape` / `alt+left` | Volver a la vista anterior (historial de navegación) |
