@@ -432,16 +432,16 @@ def build_home_new_releases_options(
         return []
     if loading and not releases:
         header = wrap_styled_text(
-            ("  🆕 ", f"bold {palette.peach}"),
+            ("🆕 ", f"bold {palette.peach}"),
             [("NOVEDADES DE TUS ARTISTAS", f"bold {palette.peach}")],
             width,
-            indent="     ",
+            indent="",
         )
         loading_row = wrap_styled_text(
-            ("     ", palette.faint),
+            ("", palette.faint),
             [("Buscando novedades en MusicBrainz...", palette.faint)],
             width,
-            indent="     ",
+            indent="",
         )
         return [
             Option(header, disabled=True),
@@ -455,10 +455,10 @@ def build_home_new_releases_options(
     if len(releases) > len(shown):
         header_segments.append((f"  ({len(shown)}/{len(releases)} · U más)", palette.dim))
     header = wrap_styled_text(
-        ("  🆕 ", f"bold {palette.peach}"),
+        ("🆕 ", f"bold {palette.peach}"),
         header_segments,
         width,
-        indent="     ",
+        indent="",
     )
     opts: list[Option] = [Option(header, disabled=True)]
 
@@ -470,6 +470,6 @@ def build_home_new_releases_options(
             segments.append((f" ({rel.release_date})", palette.faint))
         if rel.release_type:
             segments.append((f" [{rel.release_type}]", palette.lav))
-        row = wrap_styled_text(("  💿 ", palette.text), segments, width, indent="     ")
+        row = wrap_styled_text(("💿 ", palette.text), segments, width, indent="")
         opts.append(Option(row, id=f"newrel:{idx}"))
     return opts

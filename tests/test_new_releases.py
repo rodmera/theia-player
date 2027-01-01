@@ -384,7 +384,7 @@ def test_build_home_new_releases_options_wraps_cleanly_at_narrow_width():
         for opt in opts:
             lines = opt.prompt.plain.split("\n")
             assert all(cell_len(ln) <= width for ln in lines)
-            assert all(ln.startswith("     ") for ln in lines[1:])
+            assert all(not ln.startswith("  ") for ln in lines[1:])
 
 
 @pytest.mark.asyncio

@@ -148,15 +148,15 @@ def build_daily_selection_options(daily_items: list[dict[str, Any]], width: int)
             segments.append((f" ({alb.year})", palette.faint))
         if cat:
             segments.append((f" [{cat}]", palette.lav))
-        row = wrap_styled_text(("  💿 ", palette.text), segments, width, indent="     ")
+        row = wrap_styled_text(("💿 ", palette.text), segments, width, indent="")
         rows.append(Option(row, id=f"alb:{alb.id}"))
     if not rows:
         return []
     header = wrap_styled_text(
-        ("  🌅 ", f"bold {palette.peach}"),
+        ("🌅 ", f"bold {palette.peach}"),
         [("SELECCIÓN DIARIA", f"bold {palette.peach}")],
         width,
-        indent="     ",
+        indent="",
     )
     return [
         Option(header, disabled=True),

@@ -1527,10 +1527,10 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
             header_segments.append((f" ({' · '.join(meta_parts)})", palette.dim))
 
         header = wrap_styled_text(
-            ("  📌 ", f"bold {palette.lav}"),
+            ("📌 ", f"bold {palette.lav}"),
             header_segments,
             target_width,
-            indent="     ",
+            indent="",
         )
         options: list[Option] = [Option(header, disabled=True)]
 
@@ -1545,10 +1545,10 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
                 credit_parts.append(f"{label}: {val}")
         if credit_parts:
             credits_line = wrap_styled_text(
-                ("     ", palette.sub),
+                ("", palette.sub),
                 [(" · ".join(credit_parts), palette.sub)],
                 target_width,
-                indent="     ",
+                indent="",
             )
             options.append(Option(credits_line, disabled=True))
 
@@ -1578,16 +1578,16 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         target_width = self._spotlight_panel_width() if width is None else width
         text_style = palette.text if cached else palette.dim
         header = wrap_styled_text(
-            ("  📌 ", f"bold {palette.lav}"),
+            ("📌 ", f"bold {palette.lav}"),
             [("ALBUM SPOTLIGHT", f"bold {palette.lav}")],
             target_width,
-            indent="     ",
+            indent="",
         )
         body = wrap_styled_text(
-            ("  ", text_style),
+            ("", text_style),
             [(trivia, text_style)],
             target_width,
-            indent="  ",
+            indent="",
         )
         return [
             Option(header, disabled=True),
@@ -1917,11 +1917,11 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         # selection marker or play marker
         prefix_parts: list[tuple[str, str]] = []
         if is_selected:
-            prefix_parts.append((" ● ", palette.peach))
+            prefix_parts.append(("● ", palette.peach))
         elif is_current:
-            prefix_parts.append((" ▶ ", f"bold {palette.green}"))
+            prefix_parts.append(("▶ ", f"bold {palette.green}"))
         else:
-            prefix_parts.append((" · ", palette.vfaint))
+            prefix_parts.append(("· ", palette.vfaint))
 
         if cols.get("track_number") and s.track:
             prefix_parts.append((f"{s.track:>2d} ", f"bold {palette.green}" if is_current else palette.vfaint))

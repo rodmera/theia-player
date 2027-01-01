@@ -535,7 +535,7 @@ def test_home_album_header_wraps_cleanly_at_narrow_width():
             lines = opt.prompt.plain.split("\n")
             assert len(lines) >= 2
             assert all(cell_len(ln) <= width for ln in lines)
-            assert all(ln.startswith("     ") for ln in lines[1:])
+            assert all(not ln.startswith("  ") for ln in lines[1:])
             assert opt.prompt.spans  # estilos preservados
 
         ctx_opts = app._home_spotlight_context_options(width=width)

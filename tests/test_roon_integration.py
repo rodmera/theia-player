@@ -290,7 +290,7 @@ def test_build_daily_selection_options_wraps_cleanly_at_narrow_width():
         for opt in opts:
             lines = opt.prompt.plain.split("\n")
             assert all(cell_len(ln) <= width for ln in lines)
-            assert all(ln.startswith("     ") for ln in lines[1:])
+            assert all(not ln.startswith("  ") for ln in lines[1:])
 
     wide_opts = build_daily_selection_options(daily, width=100)
     assert "\n" not in wide_opts[1].prompt.plain
