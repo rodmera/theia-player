@@ -18,15 +18,16 @@ import logging
 import os
 import random
 import subprocess
-import textwrap
 import time
 from typing import Any, Iterable
 
+from rich.cells import cell_len
 from rich.text import Text
 from textual import on, work
 from textual.app import SystemCommand
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option, OptionDoesNotExist
 
@@ -56,6 +57,7 @@ from theiaplayer.roon_actions import (
     resolve_album_artist,
 )
 from theiaplayer.screens import InputModal, LyricsModal, OnboardingScreen, SearchModal, PlaylistPickerModal
+from theiaplayer.text_wrap import truncate_cells, wrap_styled_text
 from theiaplayer.widgets import ClickList, Logo, MultiRowFooter, NowPlaying, PAUSE_GLYPH, PLAY_GLYPH
 
 VIEWS = [
@@ -414,6 +416,7 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         self._collapsed_folders: set[str] = set()
         self._spotlight_memory_cache: dict[str, dict] = {}
         self._spotlight_in_flight: set[str] = set()
+        self._last_home_width: int | None = None
         self._ipc_server = None
 
     def _read_spotlight(self, album_id: str | None) -> dict | None:
@@ -1387,13 +1390,76 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         )
 
     def _spotlight_panel_width(self) -> int:
+        # 1) Medir #tracks-list (NavList): descuenta padding horizontal y reserva scrollbar vertical.
+        try:
+            ol = self.query_one("#tracks-list")
+        except Exception:
+            ol = None
+        if ol is not None:
+            sb_raw = getattr(getattr(ol, "styles", None), "scrollbar_size_vertical", 1)
+            sb = sb_raw if isinstance(sb_raw, int) and sb_raw >= 0 else 1
+            scr_w = getattr(getattr(ol, "scrollable_content_region", None), "width", None)
+            if isinstance(scr_w, int) and scr_w > 12:
+                if not bool(getattr(ol, "show_vertical_scrollbar", False)):
+                    scr_w -= sb
+                return max(20, scr_w)
+            cs_w = getattr(getattr(ol, "content_size", None), "width", None)
+            if isinstance(cs_w, int) and cs_w > 12:
+                return max(20, cs_w - sb)
+            sz_w = getattr(getattr(ol, "size", None), "width", None)
+            if isinstance(sz_w, int) and sz_w > 12:
+                if getattr(ol, "id", None) == "tracks-list":
+                    return max(20, sz_w - 2 - sb)
+                return max(20, sz_w - 5)
+
+        # 2) Fallback: medir #tracks-panel (descuenta borde=2, padding=2, scrollbar=1).
         try:
             panel = self.query_one("#tracks-panel")
-            if panel and panel.size.width > 12:
-                return max(35, panel.size.width - 8)
         except Exception:
-            return 72
+            panel = None
+        if panel is not None:
+            cs_w = getattr(getattr(panel, "content_size", None), "width", None)
+            if isinstance(cs_w, int) and cs_w > 12:
+                return max(20, cs_w - 3)
+            sz_w = getattr(getattr(panel, "size", None), "width", None)
+            if isinstance(sz_w, int) and sz_w > 12:
+                return max(20, sz_w - 5)
+
         return 72
+
+    def _maybe_refresh_home_for_width(self) -> bool:
+        """Re-render Home solo cuando el ancho real de #tracks-list cambió."""
+        if getattr(self, "view", None) != "home":
+            return False
+        width = self._spotlight_panel_width()
+        prev_width = getattr(self, "_last_home_width", None)
+        if width == prev_width:
+            return False
+        has_content = bool(
+            getattr(self, "_songs", None)
+            or getattr(self, "_daily_selection", None)
+            or getattr(self, "_new_releases", None)
+            or getattr(self, "_current_spotlight_album_id", None)
+        )
+        if not has_content:
+            self._last_home_width = width
+            return False
+        try:
+            options = self._get_tracks_options()
+            self._fill("#tracks-list", options, "#tracks-panel")
+        except (NoMatches, LookupError):
+            self._last_home_width = prev_width
+            return False
+        self._last_home_width = width
+        return True
+
+    def on_resize(self, _event=None) -> None:
+        if getattr(self, "view", None) != "home":
+            return
+        if getattr(self, "is_running", False):
+            self.call_after_refresh(self._maybe_refresh_home_for_width)
+        else:
+            self._maybe_refresh_home_for_width()
 
     @staticmethod
     def _fmt_spotlight_value(val: Any) -> str:
@@ -1428,8 +1494,9 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
     def _home_album_header_options(
         self,
         state: tuple[dict[str, Any] | None, str] | None = None,
+        width: int | None = None,
     ) -> list[Option]:
-        """Encabezado compacto del álbum actual (1 línea título/meta + 1 línea créditos si hay)."""
+        """Encabezado compacto del álbum actual con wrap limpio al ancho disponible."""
         cached, _ = self._get_home_spotlight_state() if state is None else state
         if not cached:
             return []
@@ -1448,17 +1515,23 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         if not album and not artist and not meta_parts:
             return []
 
-        header = Text(no_wrap=True, overflow="ellipsis")
-        header.append("  📌 ", style=f"bold {palette.lav}")
+        target_width = self._spotlight_panel_width() if width is None else width
+        header_segments: list[tuple[str, str]] = []
         if album:
-            header.append(album, style=f"bold {palette.text}")
+            header_segments.append((album, f"bold {palette.text}"))
         if artist:
             if album:
-                header.append(" — ", style=palette.dim)
-            header.append(artist, style=palette.sub)
+                header_segments.append((" — ", palette.dim))
+            header_segments.append((artist, palette.sub))
         if meta_parts:
-            header.append(f" ({' · '.join(meta_parts)})", style=palette.dim)
+            header_segments.append((f" ({' · '.join(meta_parts)})", palette.dim))
 
+        header = wrap_styled_text(
+            ("  📌 ", f"bold {palette.lav}"),
+            header_segments,
+            target_width,
+            indent="     ",
+        )
         options: list[Option] = [Option(header, disabled=True)]
 
         credit_parts: list[str] = []
@@ -1471,8 +1544,12 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
             if val:
                 credit_parts.append(f"{label}: {val}")
         if credit_parts:
-            credits_line = Text(no_wrap=True, overflow="ellipsis")
-            credits_line.append("     " + " · ".join(credit_parts), style=palette.sub)
+            credits_line = wrap_styled_text(
+                ("     ", palette.sub),
+                [(" · ".join(credit_parts), palette.sub)],
+                target_width,
+                indent="     ",
+            )
             options.append(Option(credits_line, disabled=True))
 
         return options
@@ -1480,6 +1557,7 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
     def _home_spotlight_context_options(
         self,
         state: tuple[dict[str, Any] | None, str] | None = None,
+        width: int | None = None,
     ) -> list[Option]:
         """Reseña/contexto compacto del álbum debajo del tracklist (sin bloques vacíos)."""
         cached, spotlight_text = self._get_home_spotlight_state() if state is None else state
@@ -1497,14 +1575,24 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         if not trivia:
             return []
 
-        target_width = self._spotlight_panel_width()
+        target_width = self._spotlight_panel_width() if width is None else width
         text_style = palette.text if cached else palette.dim
-        options: list[Option] = [
-            Option(Text("  📌 ALBUM SPOTLIGHT", style=f"bold {palette.lav}"), disabled=True),
+        header = wrap_styled_text(
+            ("  📌 ", f"bold {palette.lav}"),
+            [("ALBUM SPOTLIGHT", f"bold {palette.lav}")],
+            target_width,
+            indent="     ",
+        )
+        body = wrap_styled_text(
+            ("  ", text_style),
+            [(trivia, text_style)],
+            target_width,
+            indent="  ",
+        )
+        return [
+            Option(header, disabled=True),
+            Option(body, disabled=True),
         ]
-        for line in textwrap.wrap(trivia, width=target_width):
-            options.append(Option(Text(f"  {line}", style=text_style), disabled=True))
-        return options
 
     def _home_spotlight_options(self) -> list[Option]:
         """Build the compact Album Spotlight options (header + context, without blank padding)."""
@@ -1533,12 +1621,13 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
             )
         if self.view == "home":
             width = self._spotlight_panel_width()
+            self._last_home_width = width
             spotlight_state = self._get_home_spotlight_state()
-            options: list[Option] = self._home_album_header_options(state=spotlight_state)
-            self._append_home_section(options, [self._song_row(s) for s in self._songs])
+            options: list[Option] = self._home_album_header_options(state=spotlight_state, width=width)
+            self._append_home_section(options, [self._song_row(s, width=width) for s in self._songs])
             self._append_home_section(
                 options,
-                self._home_spotlight_context_options(state=spotlight_state),
+                self._home_spotlight_context_options(state=spotlight_state, width=width),
             )
             self._append_home_section(
                 options,
@@ -1562,8 +1651,9 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
                 getattr(self, "_current_artist_similar", []),
                 self._spotlight_panel_width(),
             ))
+        width = self._spotlight_panel_width()
         for s in self._songs:
-            options.append(self._song_row(s))
+            options.append(self._song_row(s, width=width))
         return options
 
     def _show_songs(self, songs: list[Song], title: str) -> None:
@@ -1816,55 +1906,102 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
             and song.album == current.album
         )
 
-    def _song_row(self, s: Song) -> Option:
+    def _song_row(self, s: Song, width: int | None = None) -> Option:
         current = self._current_playing_song()
         is_current = self._is_current_song(s, current)
         is_selected = s.id in getattr(self, "_selection", set())
         cols = getattr(self, "_pcfg", {}).get("columns", playerconfig.DEFAULT_COLUMNS)
+        max_width = self._spotlight_panel_width() if width is None else width
         row = Text(no_wrap=True, overflow="ellipsis")
 
         # selection marker or play marker
+        prefix_parts: list[tuple[str, str]] = []
         if is_selected:
-            row.append(" ● ", style=palette.peach)
+            prefix_parts.append((" ● ", palette.peach))
         elif is_current:
-            row.append(" ▶ ", style=f"bold {palette.green}")
+            prefix_parts.append((" ▶ ", f"bold {palette.green}"))
         else:
-            row.append(" · ", style=palette.vfaint)
+            prefix_parts.append((" · ", palette.vfaint))
 
         if cols.get("track_number") and s.track:
-            row.append(
-                f"{s.track:>2d} ",
-                style=f"bold {palette.green}" if is_current else palette.vfaint,
-            )
+            prefix_parts.append((f"{s.track:>2d} ", f"bold {palette.green}" if is_current else palette.vfaint))
 
-        row.append(s.title, style=f"bold {palette.peach}" if is_current else palette.text)
-
+        badge_parts: list[tuple[str, str]] = []
         if s.starred:
-            row.append(f" {icons.STAR}", style=palette.yellow)
-
+            badge_parts.append((f" {icons.STAR}", palette.yellow))
         if s.rating and cols.get("rating"):
-            row.append(f" {'★' * s.rating}", style=palette.yellow)
+            badge_parts.append((f" {'★' * s.rating}", palette.yellow))
 
-        if cols.get("artist", True):
-            row.append(f"  {s.artist}", style=f"bold {palette.text}" if is_current else palette.dim)
+        duration_part = (
+            (f" · {anim.fmt_time(s.duration)}", palette.sub if is_current else palette.vfaint)
+            if cols.get("duration", True)
+            else None
+        )
 
-        if cols.get("album") and s.album:
-            row.append(f" · {s.album}", style=palette.sub if is_current else palette.faint)
+        prefix_cells = sum(cell_len(t) for t, _ in prefix_parts)
+        badge_cells = sum(cell_len(t) for t, _ in badge_parts)
+        duration_cells = cell_len(duration_part[0]) if duration_part else 0
+        avail_body = max(1, max_width - prefix_cells - duration_cells)
+        for seg_text, seg_style in prefix_parts:
+            row.append(seg_text, style=seg_style)
 
-        if cols.get("year") and s.year:
-            row.append(f" · {s.year}", style=palette.vfaint)
+        title_text = " ".join(str(s.title or "").split())
+        artist_text = " ".join(str(s.artist or "").split())
+        album_text = " ".join(str(s.album or "").split())
+        genre_text = " ".join(str(s.genre or "").split())
+        title_style = f"bold {palette.peach}" if is_current else palette.text
+        title_cells = cell_len(title_text)
 
-        if cols.get("genre") and s.genre:
-            row.append(f" · {s.genre}", style=palette.vfaint)
+        if title_cells + badge_cells > avail_body:
+            if badge_cells < avail_body:
+                row.append(truncate_cells(title_text, avail_body - badge_cells), style=title_style)
+                for seg_text, seg_style in badge_parts:
+                    row.append(seg_text, style=seg_style)
+            else:
+                row.append(truncate_cells(title_text, avail_body), style=title_style)
+        else:
+            row.append(title_text, style=title_style)
+            for seg_text, seg_style in badge_parts:
+                row.append(seg_text, style=seg_style)
+            rem = avail_body - title_cells - badge_cells
 
-        if cols.get("bit_rate") and s.bit_rate:
-            row.append(f" · {s.bit_rate}k", style=palette.vfaint)
+            if cols.get("artist", True) and artist_text and rem > 0:
+                art_style = f"bold {palette.text}" if is_current else palette.dim
+                art_full = f"  {artist_text}"
+                art_cells = cell_len(art_full)
+                if art_cells <= rem:
+                    row.append(art_full, style=art_style)
+                    rem -= art_cells
+                elif rem >= 5:
+                    row.append(f"  {truncate_cells(artist_text, rem - 2)}", style=art_style)
+                    rem = 0
 
-        if cols.get("play_count") and s.play_count:
-            row.append(f" · {s.play_count}×", style=palette.vfaint)
+            extra_cols: list[tuple[str, str, bool]] = []
+            if cols.get("album") and album_text:
+                extra_cols.append((album_text, palette.sub if is_current else palette.faint, True))
+            if cols.get("year") and s.year:
+                extra_cols.append((str(s.year), palette.vfaint, False))
+            if cols.get("genre") and genre_text:
+                extra_cols.append((genre_text, palette.vfaint, False))
+            if cols.get("bit_rate") and s.bit_rate:
+                extra_cols.append((f"{s.bit_rate}k", palette.vfaint, False))
+            if cols.get("play_count") and s.play_count:
+                extra_cols.append((f"{s.play_count}×", palette.vfaint, False))
 
-        if cols.get("duration", True):
-            row.append(f" · {anim.fmt_time(s.duration)}", style=palette.sub if is_current else palette.vfaint)
+            for val_text, val_style, can_truncate in extra_cols:
+                if rem <= 0:
+                    break
+                seg = f" · {val_text}"
+                seg_cells = cell_len(seg)
+                if seg_cells <= rem:
+                    row.append(seg, style=val_style)
+                    rem -= seg_cells
+                elif can_truncate and rem >= 6:
+                    row.append(f" · {truncate_cells(val_text, rem - 3)}", style=val_style)
+                    rem = 0
+
+        if duration_part is not None:
+            row.append(duration_part[0], style=duration_part[1])
 
         return Option(row, id=s.id)
 
@@ -3197,6 +3334,11 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
         else:
             widths[selector] = width
         self.dirs.save_state({"widths": widths})
+        if getattr(self, "view", None) == "home":
+            if getattr(self, "is_running", False):
+                self.call_after_refresh(self._maybe_refresh_home_for_width)
+            else:
+                self._maybe_refresh_home_for_width()
 
 
     def _connection_trouble(self, error: Exception) -> None:

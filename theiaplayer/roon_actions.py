@@ -22,6 +22,7 @@ from theiaplayer.roon_modals import (
     SignalPathModal,
     SpotlightModal,
 )
+from theiaplayer.text_wrap import wrap_styled_text
 from theiaplayer.v29_actions import V29ActionsMixin
 
 _LOG = logging.getLogger(__name__)
@@ -131,7 +132,7 @@ def build_artist_header_options(
 
 
 def build_daily_selection_options(daily_items: list[dict[str, Any]], width: int) -> list[Option]:
-    """Renderiza bloque compacto de selección diaria (1 línea por álbum) en Home."""
+    """Renderiza bloque compacto de selección diaria en Home con wrap limpio al ancho."""
     if not daily_items:
         return []
     rows: list[Option] = []
@@ -140,19 +141,25 @@ def build_daily_selection_options(daily_items: list[dict[str, Any]], width: int)
         if alb is None:
             continue
         cat = str(item.get("category") or "").strip()
-        row = Text(no_wrap=True, overflow="ellipsis")
-        row.append(f"  💿 {alb.name}", style=palette.text)
+        segments: list[tuple[str, str]] = [(alb.name, palette.text)]
         if alb.artist:
-            row.append(f" — {alb.artist}", style=palette.dim)
+            segments.append((f" — {alb.artist}", palette.dim))
         if alb.year:
-            row.append(f" ({alb.year})", style=palette.faint)
+            segments.append((f" ({alb.year})", palette.faint))
         if cat:
-            row.append(f" [{cat}]", style=palette.lav)
+            segments.append((f" [{cat}]", palette.lav))
+        row = wrap_styled_text(("  💿 ", palette.text), segments, width, indent="     ")
         rows.append(Option(row, id=f"alb:{alb.id}"))
     if not rows:
         return []
+    header = wrap_styled_text(
+        ("  🌅 ", f"bold {palette.peach}"),
+        [("SELECCIÓN DIARIA", f"bold {palette.peach}")],
+        width,
+        indent="     ",
+    )
     return [
-        Option(Text("  🌅 SELECCIÓN DIARIA", style=f"bold {palette.peach}"), disabled=True),
+        Option(header, disabled=True),
         *rows,
     ]
 

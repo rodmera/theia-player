@@ -352,6 +352,41 @@ def test_build_home_new_releases_options_states():
     assert "(5/9 · U más)" in str(capped[0].prompt)
 
 
+def test_build_home_new_releases_options_wraps_cleanly_at_narrow_width():
+    from rich.cells import cell_len
+
+    releases = [
+        NewRelease("Pet Shop Boys", "A Man From the Future", "Album", "2026-05-01", mbid="1"),
+        NewRelease("Morrissey", "Make-Up Is a Lie", "Album", "2026-03-06", mbid="2"),
+        NewRelease("Radiohead", "Extra Studio Album", "EP", "2026-02-01", mbid="3"),
+        NewRelease("Portishead", "New Dawn", "Album", "2026-01-15", mbid="4"),
+        NewRelease("Air", "Moon Safari Revisited", "Album", "2026-01-02", mbid="5"),
+        NewRelease("Burial", "Untrue Companion", "EP", "2025-12-10", mbid="6"),
+    ]
+
+    for width in (44, 48, 52):
+        opts = build_home_new_releases_options(releases, width=width, loading=False)
+        action_opts = [opt for opt in opts if not opt.disabled]
+        assert len(opts) == 6  # 1 header + 5 items
+        assert [opt.id for opt in action_opts] == [f"newrel:{i}" for i in range(5)]
+
+        header_plain = opts[0].prompt.plain
+        header_flat = " ".join(header_plain.split())
+        assert "NOVEDADES DE TUS ARTISTAS (5/6 · U más)" in header_flat
+        assert "…" not in header_plain
+
+        p0 = action_opts[0].prompt.plain
+        p1 = action_opts[1].prompt.plain
+        assert "A Man From the Future — Pet Shop Boys (2026-05-01) [Album]" in " ".join(p0.split())
+        assert "Make-Up Is a Lie — Morrissey (2026-03-06) [Album]" in " ".join(p1.split())
+        assert "…" not in p0 and "…" not in p1
+
+        for opt in opts:
+            lines = opt.prompt.plain.split("\n")
+            assert all(cell_len(ln) <= width for ln in lines)
+            assert all(ln.startswith("     ") for ln in lines[1:])
+
+
 @pytest.mark.asyncio
 async def test_new_releases_modal_populated_and_refresh():
     results: list[str | None] = []

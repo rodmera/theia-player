@@ -18,6 +18,7 @@ from textual.widgets.option_list import Option
 
 from ricekit import palette
 from theiaplayer.models import Album
+from theiaplayer.text_wrap import wrap_styled_text
 
 _LOG = logging.getLogger(__name__)
 
@@ -430,29 +431,45 @@ def build_home_new_releases_options(
     if not releases and not loading:
         return []
     if loading and not releases:
+        header = wrap_styled_text(
+            ("  🆕 ", f"bold {palette.peach}"),
+            [("NOVEDADES DE TUS ARTISTAS", f"bold {palette.peach}")],
+            width,
+            indent="     ",
+        )
+        loading_row = wrap_styled_text(
+            ("     ", palette.faint),
+            [("Buscando novedades en MusicBrainz...", palette.faint)],
+            width,
+            indent="     ",
+        )
         return [
-            Option(Text("  🆕 NOVEDADES DE TUS ARTISTAS", style=f"bold {palette.peach}"), disabled=True),
-            Option(
-                Text("     Buscando novedades en MusicBrainz...", style=palette.faint),
-                disabled=True,
-            ),
+            Option(header, disabled=True),
+            Option(loading_row, disabled=True),
         ]
 
     shown = list(releases[:limit]) if limit and limit > 0 else list(releases)
-    header = Text(no_wrap=True, overflow="ellipsis")
-    header.append("  🆕 NOVEDADES DE TUS ARTISTAS", style=f"bold {palette.peach}")
+    header_segments: list[tuple[str, str]] = [
+        ("NOVEDADES DE TUS ARTISTAS", f"bold {palette.peach}"),
+    ]
     if len(releases) > len(shown):
-        header.append(f"  ({len(shown)}/{len(releases)} · U más)", style=palette.dim)
+        header_segments.append((f"  ({len(shown)}/{len(releases)} · U más)", palette.dim))
+    header = wrap_styled_text(
+        ("  🆕 ", f"bold {palette.peach}"),
+        header_segments,
+        width,
+        indent="     ",
+    )
     opts: list[Option] = [Option(header, disabled=True)]
 
     for idx, rel in enumerate(shown):
-        row = Text(no_wrap=True, overflow="ellipsis")
-        row.append(f"  💿 {rel.title}", style=palette.text)
+        segments: list[tuple[str, str]] = [(rel.title, palette.text)]
         if rel.artist:
-            row.append(f" — {rel.artist}", style=palette.dim)
+            segments.append((f" — {rel.artist}", palette.dim))
         if rel.release_date:
-            row.append(f" ({rel.release_date})", style=palette.faint)
+            segments.append((f" ({rel.release_date})", palette.faint))
         if rel.release_type:
-            row.append(f" [{rel.release_type}]", style=palette.lav)
+            segments.append((f" [{rel.release_type}]", palette.lav))
+        row = wrap_styled_text(("  💿 ", palette.text), segments, width, indent="     ")
         opts.append(Option(row, id=f"newrel:{idx}"))
     return opts

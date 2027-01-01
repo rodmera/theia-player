@@ -254,6 +254,49 @@ def test_build_artist_header_and_daily_selection_options():
     assert all("Clásico synth-pop" not in str(o.prompt) for o in dopts)
 
 
+def test_build_daily_selection_options_wraps_cleanly_at_narrow_width():
+    from rich.cells import cell_len
+
+    daily = [
+        {
+            "album": Album(
+                id="d1",
+                name="All For You (A Dedication To The Nat King Cole Trio)",
+                artist="Diana Krall",
+                year=1996,
+            ),
+            "category": "similar",
+        },
+        {
+            "album": Album(id="d2", name="Los Tres MTV Unplugged", artist="Los Tres", year=1996),
+            "category": "reciente",
+        },
+    ]
+
+    for width in (48, 52):
+        opts = build_daily_selection_options(daily, width=width)
+        action_opts = [o for o in opts if not o.disabled]
+        assert len(opts) == 3
+        assert [o.id for o in action_opts] == ["alb:d1", "alb:d2"]
+
+        p0 = action_opts[0].prompt.plain
+        p1 = action_opts[1].prompt.plain
+        p0_flat = " ".join(p0.split())
+        p1_flat = " ".join(p1.split())
+        assert "All For You (A Dedication To The Nat King Cole Trio) — Diana Krall (1996) [similar]" in p0_flat
+        assert "Los Tres MTV Unplugged — Los Tres (1996) [reciente]" in p1_flat
+        assert "…" not in p0 and "…" not in p1
+
+        for opt in opts:
+            lines = opt.prompt.plain.split("\n")
+            assert all(cell_len(ln) <= width for ln in lines)
+            assert all(ln.startswith("     ") for ln in lines[1:])
+
+    wide_opts = build_daily_selection_options(daily, width=100)
+    assert "\n" not in wide_opts[1].prompt.plain
+    assert "\n" not in wide_opts[2].prompt.plain
+
+
 def test_action_start_radio_uses_similar_songs_and_diversity():
     seed = Song(id="s1", title="Blue Monday", artist="New Order", album="PCL", album_id="a1", genre="Synth-Pop")
     sim = [

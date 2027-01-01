@@ -44,6 +44,15 @@ class ClickList(NavList):
             if getattr(event, "chain", 1) >= 2:
                 self.action_select()
 
+    def on_resize(self, _event) -> None:
+        if self.id == "tracks-list":
+            cb = getattr(self.app, "_maybe_refresh_home_for_width", None)
+            if callable(cb):
+                if getattr(self.app, "is_running", False):
+                    self.app.call_after_refresh(cb)
+                else:
+                    cb()
+
 
 class Logo(Static):
     """The NaviTui wordmark with a constant shimmer sweeping across it."""

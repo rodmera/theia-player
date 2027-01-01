@@ -147,7 +147,7 @@ def test_home_renders_full_spotlight_credits_trivia_and_tracks():
     app._songs = [_song(album_id="alb-yes", title="Love etc.")]
     app.queue = MagicMock()
     app.queue.current = None
-    app._song_row = lambda s: MagicMock(prompt=s.title, id=s.id, disabled=False)
+    app._song_row = lambda s, **_kw: MagicMock(prompt=s.title, id=s.id, disabled=False)
 
     header_opts = app._home_album_header_options()
     assert len(header_opts) == 2  # 1 línea título/meta + 1 línea créditos (no 9 filas)
@@ -181,7 +181,7 @@ def test_load_view_home_populates_tracks_list():
     app.client.get_album_songs = AsyncMock(return_value=tracks)
     app.query_one = MagicMock(return_value=MagicMock(size=MagicMock(width=80)))
     app._fill = MagicMock()
-    app._song_row = lambda s: MagicMock(prompt=s.title)
+    app._song_row = lambda s, **_kw: MagicMock(prompt=s.title)
 
     asyncio.run(_raw_load_view()(app, "home"))
     assert app._songs == tracks
@@ -498,6 +498,253 @@ def test_fill_skips_disabled_options_handles_all_disabled_and_sets_home_subtitle
     ol.highlighted = None
     app._fill("#tracks-list", [Option("Header", disabled=True), Option("Loading...", disabled=True)], "#tracks-panel")
     assert ol.highlighted == 0
+
+
+def test_home_album_header_wraps_cleanly_at_narrow_width():
+    """A ancho estrecho (48/52), encabezado y créditos hacen wrap dentro de la misma Option sin truncar."""
+    from rich.cells import cell_len
+
+    spotlight = {
+        "album": "Led Zeppelin IV",
+        "artist": "Led Zeppelin",
+        "year": "1971",
+        "label": "Atlantic",
+        "genre": "Hard Rock",
+        "producer": "Jimmy Page",
+        "composers": "Jimmy Page / Robert Plant / John Paul Jones / John Bonham",
+        "key_musicians": "Robert Plant, Jimmy Page, John Paul Jones, John Bonham",
+        "trivia": "Cuarto álbum de estudio de Led Zeppelin grabado en Headley Grange con el estudio móvil.",
+    }
+    app = _home_render_app([], album_id="lz4", spotlight=spotlight)
+
+    for width in (48, 52):
+        header_opts = app._home_album_header_options(width=width)
+        assert len(header_opts) == 2
+        title_text = str(header_opts[0].prompt)
+        credits_text = str(header_opts[1].prompt)
+
+        title_flat = " ".join(title_text.split())
+        credits_flat = " ".join(credits_text.split())
+        for token in ("Led Zeppelin IV — Led Zeppelin (1971 · Atlantic · Hard Rock)",):
+            assert token in title_flat
+        for token in ("Mezcla: Jimmy Page", "Autor: Jimmy Page / Robert Plant / John Paul Jones / John Bonham", "Músicos: Robert Plant, Jimmy Page, John Paul Jones, John Bonham"):
+            assert token in credits_flat
+        assert "…" not in title_text and "…" not in credits_text
+
+        for opt in header_opts:
+            lines = opt.prompt.plain.split("\n")
+            assert len(lines) >= 2
+            assert all(cell_len(ln) <= width for ln in lines)
+            assert all(ln.startswith("     ") for ln in lines[1:])
+            assert opt.prompt.spans  # estilos preservados
+
+        ctx_opts = app._home_spotlight_context_options(width=width)
+        for opt in ctx_opts:
+            assert all(cell_len(ln) <= width for ln in opt.prompt.plain.split("\n"))
+
+    # _home_spotlight_context_options respeta cell_len incluso a width=20 y con CJK/emojis
+    cjk_app = _home_render_app(
+        [],
+        album_id="cjk",
+        spotlight={"album": "A", "artist": "B", "trivia": "🎵 東京ロックの名盤アルバム 🎸 grabado en vivo."},
+    )
+    for opt in cjk_app._home_spotlight_context_options(width=20):
+        assert all(cell_len(ln) <= 20 for ln in opt.prompt.plain.split("\n"))
+
+    # A ancho amplio, el título/meta queda en una sola línea
+    wide_opts = app._home_album_header_options(width=90)
+    assert "\n" not in wide_opts[0].prompt.plain
+
+
+def test_spotlight_panel_width_discounts_borders_padding_and_scrollbar():
+    """_spotlight_panel_width descuenta borde/padding/scrollbar en lugar de caer a 72 hardcoded."""
+    from types import SimpleNamespace
+
+    app = TheIAPlayerApp.__new__(TheIAPlayerApp)
+
+    # 1) #tracks-list montado con scrollable_content_region (sin y con scrollbar visible)
+    ol_no_sb = SimpleNamespace(
+        id="tracks-list",
+        scrollable_content_region=SimpleNamespace(width=52),
+        show_vertical_scrollbar=False,
+        styles=SimpleNamespace(scrollbar_size_vertical=1),
+    )
+    app.query_one = MagicMock(side_effect=lambda sel, *_a: ol_no_sb if sel == "#tracks-list" else None)
+    assert app._spotlight_panel_width() == 51
+
+    ol_with_sb = SimpleNamespace(
+        id="tracks-list",
+        scrollable_content_region=SimpleNamespace(width=51),
+        show_vertical_scrollbar=True,
+        styles=SimpleNamespace(scrollbar_size_vertical=1),
+    )
+    app.query_one = MagicMock(side_effect=lambda sel, *_a: ol_with_sb if sel == "#tracks-list" else None)
+    assert app._spotlight_panel_width() == 51
+
+    # 2) Fallback a #tracks-panel cuando reporta ancho estrecho (56)
+    panel_narrow = SimpleNamespace(size=SimpleNamespace(width=56))
+    app.query_one = MagicMock(
+        side_effect=lambda sel, *_a: panel_narrow if sel == "#tracks-panel" else (_ for _ in ()).throw(LookupError())
+    )
+    assert app._spotlight_panel_width() == 51
+
+
+def test_song_row_narrow_width_preserves_title_and_duration_with_long_artist():
+    """Con artista larguísimo a ancho estrecho, _song_row trunca el artista antes de ocultar título o duración."""
+    from rich.cells import cell_len
+
+    song = Song(
+        id="s-bd",
+        title="Black Dog",
+        artist="Led Zeppelin, Robert Plant, Jimmy Page, John Paul Jones",
+        album="Led Zeppelin IV",
+        album_id="lz4",
+        duration=243,  # 4:03
+    )
+    app = _home_render_app([song], album_id="lz4")
+
+    for width in (48, 52):
+        opt = app._song_row(song, width=width)
+        plain = opt.prompt.plain
+        assert "\n" not in plain
+        assert "Black Dog" in plain
+        assert "4:03" in plain
+        assert "…" in plain
+        assert cell_len(plain) <= width
+
+    # Incluso con título larguísimo + artista larguísimo, la duración queda íntegra y dentro del ancho
+    long_title_song = Song(
+        id="s-long",
+        title="The Battle of Evermore (2014 Remaster Deluxe Edition)",
+        artist="Led Zeppelin, Robert Plant, Sandy Denny",
+        album="Led Zeppelin IV",
+        album_id="lz4",
+        duration=243,
+    )
+    opt_long = app._song_row(long_title_song, width=48)
+    assert "4:03" in opt_long.prompt.plain
+    assert cell_len(opt_long.prompt.plain) <= 48
+
+    # Sanitiza \r/\n/\t en title, artist, album y genre (1 sola línea limpia)
+    dirty_song = Song(
+        id="s-dirty",
+        title="Black\r\nDog",
+        artist="Led\tZeppelin",
+        album="IV\nRemaster",
+        genre="Hard\tRock",
+        album_id="lz4",
+        duration=243,
+    )
+    app._pcfg = {"columns": {"artist": True, "album": True, "genre": True, "duration": True}}
+    dirty_plain = app._song_row(dirty_song, width=80).prompt.plain
+    assert "\n" not in dirty_plain and "\r" not in dirty_plain and "\t" not in dirty_plain
+    assert "Black Dog" in dirty_plain and "Led Zeppelin" in dirty_plain
+    assert "IV Remaster" in dirty_plain and "Hard Rock" in dirty_plain
+
+
+def test_home_get_tracks_options_passes_width_to_song_row_without_requerying():
+    """_get_tracks_options en home mide el ancho una sola vez y pasa width a cada _song_row."""
+    songs = [_song(album_id="a1", title=f"Track {i}") for i in range(4)]
+    app = _home_render_app(songs, album_id="a1", spotlight={"album": "Alb", "artist": "Art"})
+    app._spotlight_panel_width = MagicMock(return_value=50)
+    app._get_tracks_options()
+    assert app._spotlight_panel_width.call_count == 1
+
+
+def test_home_rerenders_on_width_change_and_skips_when_unchanged():
+    """Al cambiar ancho en home refresca una vez; sin cambio de ancho (o fuera de home) no re-renderiza."""
+    from textual.css.query import NoMatches
+
+    song = _song(album_id="a1", title="Uno")
+    app = _home_render_app([song], album_id="a1", spotlight={"album": "Alb", "artist": "Art"})
+    app.dirs.load_state = MagicMock(return_value={})
+    app.dirs.save_state = MagicMock()
+    current_width = [60]
+    app._spotlight_panel_width = MagicMock(side_effect=lambda: current_width[0])
+    app._fill = MagicMock()
+
+    # Render inicial registra ancho 60
+    app._get_tracks_options()
+    assert app._last_home_width == 60
+
+    # Sin cambio de ancho: no re-renderiza
+    app.on_resize()
+    assert app._fill.call_count == 0
+
+    # Fallo transitorio (NoMatches) en _fill no congela _last_home_width: el siguiente intento al mismo ancho reintenta
+    current_width[0] = 48
+    app._fill.side_effect = NoMatches("#tracks-list")
+    assert app._maybe_refresh_home_for_width() is False
+    assert app._last_home_width == 60
+    assert app._fill.call_count == 1
+
+    # Segundo intento al mismo ancho (48) ahora triunfa y actualiza _last_home_width
+    app._fill.side_effect = None
+    assert app._maybe_refresh_home_for_width() is True
+    assert app._fill.call_count == 2
+    assert app._last_home_width == 48
+
+    # Nuevo evento con mismo ancho 48: no re-renderiza
+    app.on_resize()
+    assert app._fill.call_count == 2
+
+    # Cambio vía Splitter (_persist_width) 48 -> 42: re-renderiza una vez
+    current_width[0] = 42
+    app._persist_width("#sidebar-panel", 38)
+    assert app._fill.call_count == 3
+    assert app._last_home_width == 42
+
+    # Errores inesperados no se tragan silenciosamente
+    current_width[0] = 40
+    app._fill.side_effect = RuntimeError("boom")
+    try:
+        app._maybe_refresh_home_for_width()
+        raise AssertionError("Debió propagar RuntimeError")
+    except RuntimeError:
+        pass
+    app._fill.side_effect = None
+
+    # Fuera de home: no re-renderiza aunque cambie el ancho
+    app.view = "all-songs"
+    current_width[0] = 70
+    app.on_resize()
+    assert app._fill.call_count == 4
+
+
+def test_click_list_on_resize_schedules_via_call_after_refresh_when_running():
+    """ClickList.on_resize difiere el refresh con call_after_refresh cuando la app está corriendo."""
+    from types import SimpleNamespace
+    from unittest.mock import PropertyMock, patch
+    from theiaplayer.widgets import ClickList
+
+    cb = MagicMock()
+    call_after_refresh = MagicMock()
+    fake_app = SimpleNamespace(
+        is_running=True,
+        _maybe_refresh_home_for_width=cb,
+        call_after_refresh=call_after_refresh,
+    )
+
+    cl = ClickList(id="tracks-list")
+    with patch.object(ClickList, "app", new_callable=PropertyMock, return_value=fake_app):
+        cl.on_resize(None)
+        cb.assert_not_called()
+        call_after_refresh.assert_called_once_with(cb)
+
+        # Cuando no está corriendo (unit tests directos), invoca cb directamente
+        fake_app.is_running = False
+        cl.on_resize(None)
+        cb.assert_called_once_with()
+
+    # Otros ClickList (ej. sidebar-list) no disparan refresh de home
+    cb.reset_mock()
+    call_after_refresh.reset_mock()
+    other = ClickList(id="sidebar-list")
+    with patch.object(ClickList, "app", new_callable=PropertyMock, return_value=fake_app):
+        other.on_resize(None)
+        cb.assert_not_called()
+        call_after_refresh.assert_not_called()
+
 
 
 
