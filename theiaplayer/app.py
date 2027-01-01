@@ -1535,8 +1535,7 @@ class TheIAPlayerApp(RoonActionsMixin, KitApp):
             width = self._spotlight_panel_width()
             spotlight_state = self._get_home_spotlight_state()
             options: list[Option] = self._home_album_header_options(state=spotlight_state)
-            for s in self._songs:
-                options.append(self._song_row(s))
+            self._append_home_section(options, [self._song_row(s) for s in self._songs])
             self._append_home_section(
                 options,
                 self._home_spotlight_context_options(state=spotlight_state),

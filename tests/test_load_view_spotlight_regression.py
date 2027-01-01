@@ -161,8 +161,9 @@ def test_home_renders_full_spotlight_credits_trivia_and_tracks():
     assert "Johnny Marr" in lines[1]
     assert "ALBUM SPOTLIGHT" in joined
     assert "Love etc." in joined
-    # La canción aparece inmediatamente después del header y antes de la reseña
-    assert lines.index("Love etc.") == 2
+    # Una línea en blanco separa el encabezado del álbum de la primera canción
+    assert lines[2] == ""
+    assert lines.index("Love etc.") == 3
     assert lines.index("Love etc.") < next(i for i, ln in enumerate(lines) if "ALBUM SPOTLIGHT" in ln)
 
 
@@ -322,7 +323,8 @@ def test_home_layout_order_compaction_and_spacing():
 
     idx = lambda needle: next(i for i, ln in enumerate(lines) if needle in ln)
     assert idx("Hounds of Love — Kate Bush") == 0
-    assert idx("Running Up That Hill") <= 2
+    assert lines[2] == ""
+    assert idx("Running Up That Hill") == 3
     assert idx("Running Up That Hill") < idx("Jig Of Life (2018 Remaster)") < idx("ALBUM SPOTLIGHT") < idx("SELECCIÓN DIARIA") < idx("NOVEDADES DE TUS ARTISTAS")
     assert "Motivo largo" not in "\n".join(lines)
     assert len([o for o in opts if o.id and o.id.startswith("newrel:")]) == 5
@@ -490,7 +492,7 @@ def test_fill_skips_disabled_options_handles_all_disabled_and_sets_home_subtitle
     app.query_one = MagicMock(side_effect=lambda sel, *_args: ol if sel == "#tracks-list" else panel)
 
     app._refresh_song_markers()
-    assert ol.highlighted == 2 and ol.options[ol.highlighted].disabled is False
+    assert ol.highlighted == 3 and ol.options[ol.highlighted].disabled is False
     assert panel.border_subtitle == "2"
 
     ol.highlighted = None
